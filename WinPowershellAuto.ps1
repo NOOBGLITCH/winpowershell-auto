@@ -1,216 +1,286 @@
+#Requires -Version 7.0
 #Requires -RunAsAdministrator
+
 <#
 .SYNOPSIS
-    winpowershell-auto setup script (Windows PowerShell)
+    winpowershell-auto: Windows setup/automation script.
 
 .DESCRIPTION
-    Performs the following tasks:
+    Performs the requested administrative tasks on Windows:
       Task 1 - Disable Windows Firewall (all profiles).
-      Task 3 - Create local admin account "UFCAdmin" (password Pass@!23, never expires),
-               add it to the Administrators group, rename the built-in Administrator
-               account to "UTIPCAdmin" (password Pass@!23, never expires, hidden),
-               and disable the built-in Administrator account.
-      Disk C - Take ownership, grant Everyone Full Control (read/write/all), and
-               shrink C: to create a new data partition using half of the total space.
-      services.msc - Open the Services console.
-      Task 6 - Disable Event Log services via Group Policy / registry and clear logs.
+      Task 3 - Create local admin account "UFCAdmin" (password configurable, never expires)
+               and add it to the Administrators group; rename the built-in
+               Administrator account (RID 500) to "UTIPCAdmin" (password configurable,
+               never expires, disabled & hidden from the logon screen).
+      Disk C - Take ownership, grant Everyone Full Control (read/write/all) recursively,
+               then shrink C: by half its total size to create a new data partition.
+      services.msc - Launch the Services console.
+      Task 6 - Disable Event Log services via service control + GPO-style registry,
+               restrict the Event Viewer MMC snap-in, and clear all event logs.
+
+.PARAMETER AdminPassword
+    Password applied to UFCAdmin and UTIPCAdmin. Defaults to "Pass@!23".
+
+.PARAMETER NewPartitionLetter
+    Drive letter for the new half-size partition. Defaults to "D".
+
+.EXAMPLE
+    PS> .\WinPowershellAuto.ps1
+
+.EXAMPLE
+    PS> .\WinPowershellAuto.ps1 -AdminPassword 'Pass@!23' -NewPartitionLetter E -Verbose
 
 .NOTES
-    Run from an elevated PowerShell session. Targets Windows only.
+    Author  : NOOBGLITCH
+    Version : 1.1.0
+    Requires: Windows, PowerShell 7+, elevated session.
 #>
 
-param()
+[CmdletBinding()]
+param(
+    [Parameter()]
+    [ValidateNotNullOrEmpty()]
+    [string]$AdminPassword = 'Pass@!23',
 
-# --- Self-elevate if not already running as Administrator ---
-if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-    Write-Host "Not elevated. Relaunching as Administrator..."
-    Start-Process -FilePath "powershell.exe" -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`"" -Verb RunAs
-    exit
+    [Parameter()]
+    [ValidatePattern('^[A-Za-z]$')]
+    [string]$NewPartitionLetter = 'D'
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+function Write-Section {
+    param([Parameter(Mandatory)][string]$Title)
+    Write-Host ''
+    Write-Host "=== $Title ===" -ForegroundColor Cyan
 }
 
-$ErrorActionPreference = "Continue"
-$passPlain = 'Pass@!23'
-$securePass = ConvertTo-SecureString $passPlain -AsPlainText -Force
-
-# ============================================================
-# Task 1 - Disable Windows Firewall
-# ============================================================
-Write-Host ""
-Write-Host "=== Task 1: Disabling Windows Firewall ===" -ForegroundColor Cyan
-
-try {
-    Set-NetFirewallProfile -Profile Domain, Public, Private -Enabled False -ErrorAction Stop
-    Write-Host "Firewall profiles disabled."
-} catch {
-    Write-Warning "Set-NetFirewallProfile failed: $_"
-}
-
-# Legacy / fallback
-netsh advfirewall set allprofiles state off 2>$null
-netsh advfirewall set currentprofile state off 2>$null
-
-# Stop & disable the Windows Firewall service (MpsSvc)
-foreach ($svc in @("MpsSvc", "mpssvc")) {
-    Stop-Service -Name $svc -Force -ErrorAction SilentlyContinue
-    Set-Service -Name $svc -StartupType Disabled -ErrorAction SilentlyContinue
-}
-sc.exe config MpsSvc start= disabled 2>$null | Out-Null
-Write-Host "Windows Firewall service disabled."
-
-# ============================================================
-# Task 3 - Local admin accounts
-# ============================================================
-Write-Host ""
-Write-Host "=== Task 3: Local admin accounts ===" -ForegroundColor Cyan
-
-# Create UFCAdmin if missing; otherwise reset password / never expire
-$ufc = Get-LocalUser -Name "UFCAdmin" -ErrorAction SilentlyContinue
-if (-not $ufc) {
-    New-LocalUser -Name "UFCAdmin" `
-        -Password $securePass `
-        -FullName "UFC Administrator" `
-        -Description "UFC admin account" `
-        -PasswordNeverExpires:$true `
-        -UserMayNotChangePassword:$false | Out-Null
-    Write-Host "Created local user UFCAdmin."
-} else {
-    Set-LocalUser -Name "UFCAdmin" -Password $securePass -PasswordNeverExpires:$true
-    Write-Host "Updated existing UFCAdmin account."
-}
-
-# Add UFCAdmin to Administrators group (grants admin permissions)
-try {
-    Add-LocalGroupMember -Group "Administrators" -Member "UFCAdmin" -ErrorAction Stop
-    Write-Host "Added UFCAdmin to Administrators group."
-} catch {
-    if ($_.Exception.Message -match "already a member") {
-        Write-Host "UFCAdmin already in Administrators group."
-    } else {
-        Write-Warning "Add-LocalGroupMember failed: $_"
+function Invoke-Safe {
+    # Run a script block, reporting failures without aborting the whole script.
+    param(
+        [Parameter(Mandatory)][scriptblock]$Action,
+        [string]$Context = 'operation'
+    )
+    try {
+        & $Action
+    }
+    catch {
+        Write-Warning "$Context failed: $($_.Exception.Message)"
     }
 }
 
-# Also ensure Administrators group has full control semantics via net localgroup
-net localgroup Administrators UFCAdmin /add 2>$null | Out-Null
+# ---------------------------------------------------------------------------
+# Platform guard
+# ---------------------------------------------------------------------------
+if (-not $IsWindows) {
+    Write-Error 'This script targets Windows only.'
+    exit 1
+}
 
-# Locate built-in Administrator by well-known RID 500
-$builtinAdmin = Get-LocalUser | Where-Object { $_.SID.Value -match "-500$" }
-if ($builtinAdmin) {
-    $oldName = $builtinAdmin.Name
-    Write-Host "Found built-in Administrator account: $oldName"
+$securePassword = ConvertTo-SecureString -String $AdminPassword -AsPlainText -Force
 
-    # Rename to UTIPCAdmin if not already
-    if ($oldName -ne "UTIPCAdmin") {
-        try {
-            Rename-LocalUser -Name $oldName -NewName "UTIPCAdmin"
-            Write-Host "Renamed $oldName -> UTIPCAdmin."
-        } catch {
-            Write-Warning "Rename failed: $_ (trying net user)"; net user $oldName UTIPCAdmin /rename 2>$null | Out-Null
+# Optional transcript for auditing
+$transcriptPath = Join-Path -Path ([System.IO.Path]::GetTempPath()) -ChildPath "winpowershell-auto-transcript.txt"
+try { Start-Transcript -Path $transcriptPath -Append -ErrorAction SilentlyContinue | Out-Null } catch { }
+
+try {
+    # =======================================================================
+    # Task 1 - Disable Windows Firewall
+    # =======================================================================
+    Write-Section 'Task 1: Disabling Windows Firewall'
+
+    Invoke-Safe -Context 'Set-NetFirewallProfile' -Action {
+        Set-NetFirewallProfile -Profile Domain, Public, Private -Enabled False -ErrorAction Stop
+        Write-Verbose 'Firewall profiles (Domain/Public/Private) disabled.'
+    }
+
+    Invoke-Safe -Context 'netsh advfirewall' -Action {
+        netsh advfirewall set allprofiles state off | Out-Null
+        netsh advfirewall set currentprofile state off | Out-Null
+    }
+
+    Invoke-Safe -Context 'Firewall service (MpsSvc)' -Action {
+        Stop-Service -Name 'MpsSvc' -Force -ErrorAction SilentlyContinue
+        Set-Service -Name 'MpsSvc' -StartupType Disabled -ErrorAction SilentlyContinue
+        & sc.exe config MpsSvc start= disabled | Out-Null
+        Write-Verbose 'MpsSvc stopped and disabled.'
+    }
+
+    Write-Host 'Windows Firewall disabled.' -ForegroundColor Green
+
+    # =======================================================================
+    # Task 3 - Local admin accounts
+    # =======================================================================
+    Write-Section 'Task 3: Local admin accounts'
+
+    # --- Create / update UFCAdmin ---
+    Invoke-Safe -Context 'UFCAdmin creation' -Action {
+        $existing = Get-LocalUser -Name 'UFCAdmin' -ErrorAction SilentlyContinue
+        if (-not $existing) {
+            New-LocalUser -Name 'UFCAdmin' `
+                -Password $securePassword `
+                -FullName 'UFC Administrator' `
+                -Description 'UFC admin account' `
+                -PasswordNeverExpires:$true | Out-Null
+            Write-Verbose 'Created local user UFCAdmin.'
+        }
+        else {
+            Set-LocalUser -Name 'UFCAdmin' -Password $securePassword -PasswordNeverExpires:$true
+            Write-Verbose 'Updated existing UFCAdmin account.'
         }
     }
 
-    # Set password, never expire, disable account
-    Set-LocalUser -Name "UTIPCAdmin" -Password $securePass -PasswordNeverExpires:$true -AccountDisabled:$true -ErrorAction SilentlyContinue
-    # Set password via net user as fallback
-    net user UTIPCAdmin $passPlain /passwordchg:no 2>$null | Out-Null
-    # Password never expires flag via WMIC
-    wmic useraccount where "name='UTIPCAdmin'" set PasswordExpires=False 2>$null | Out-Null
-
-    # Hide account from login screen (SpecialAccounts\UserList = 0)
-    $regPath = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon\SpecialAccounts\UserList"
-    if (-not (Test-Path $regPath)) {
-        New-Item -Path $regPath -Force | Out-Null
+    # --- Add UFCAdmin to Administrators group ---
+    Invoke-Safe -Context 'UFCAdmin -> Administrators' -Action {
+        try {
+            Add-LocalGroupMember -Group 'Administrators' -Member 'UFCAdmin' -ErrorAction Stop
+            Write-Verbose 'Added UFCAdmin to Administrators group.'
+        }
+        catch {
+            if ($_.Exception.Message -match 'already a member') {
+                Write-Verbose 'UFCAdmin already in Administrators group.'
+            }
+            else { throw }
+        }
+        & net.exe localgroup Administrators UFCAdmin /add 2>$null | Out-Null
     }
-    New-ItemProperty -Path $regPath -Name "UTIPCAdmin" -Value 0 -PropertyType DWord -Force | Out-Null
-    Write-Host "UTIPCAdmin configured: password set, never expires, disabled & hidden."
-} else {
-    Write-Warning "Built-in Administrator (RID 500) not found."
-}
 
-# Explicitly disable the (possibly renamed) Administrator account name too
-Disable-LocalUser -Name "Administrator" -ErrorAction SilentlyContinue
+    # --- Rename built-in Administrator (RID 500) to UTIPCAdmin ---
+    Invoke-Safe -Context 'Built-in Administrator rename' -Action {
+        $builtinAdmin = Get-LocalUser | Where-Object { $_.SID.Value -match '-500$' }
+        if (-not $builtinAdmin) {
+            Write-Warning 'Built-in Administrator (RID 500) not found.'
+            return
+        }
 
-# ============================================================
-# Disk C - permissions + half-size partition
-# ============================================================
-Write-Host ""
-Write-Host "=== Disk C: permissions & partition ===" -ForegroundColor Cyan
+        $oldName = $builtinAdmin.Name
+        Write-Verbose "Found built-in Administrator account: $oldName"
 
-# Take ownership of C:\ recursively
-takeown /F "C:\" /R /D Y 2>$null | Out-Null
-# Grant Everyone Full Control (read/write/all) recursively
-icacls "C:\" /grant "Everyone:(OI)(CI)F" /T /C /Q 2>$null | Out-Null
-# Grant Users Modify as well
-icacls "C:\" /grant "Users:(OI)(CI)M" /T /C /Q 2>$null | Out-Null
-Write-Host "Granted Everyone Full Control on C:\".
+        if ($oldName -ne 'UTIPCAdmin') {
+            try {
+                Rename-LocalUser -Name $oldName -NewName 'UTIPCAdmin'
+                Write-Verbose "Renamed $oldName -> UTIPCAdmin."
+            }
+            catch {
+                Write-Warning "Rename-LocalUser failed: $($_.Exception.Message); trying net user."
+                & net.exe user $oldName UTIPCAdmin /rename 2>$null | Out-Null
+            }
+        }
 
-# Create a new partition using half of C:'s total space
-try {
-    $vol = Get-Volume -DriveLetter C -ErrorAction Stop
-    $totalBytes = $vol.Size
-    $halfMB = [math]::Floor($totalBytes / 2 / 1MB)
-    Write-Host "C: total size ~ $([math]::Round($totalBytes/1GB,2)) GB; shrinking by ~ $([math]::Round($halfMB/1024,2)) GB."
+        Set-LocalUser -Name 'UTIPCAdmin' -Password $securePassword -PasswordNeverExpires:$true -AccountDisabled:$true -ErrorAction SilentlyContinue
+        & net.exe user UTIPCAdmin $AdminPassword /passwordchg:no 2>$null | Out-Null
+        & wmic.exe useraccount where "name='UTIPCAdmin'" set PasswordExpires=False 2>$null | Out-Null
 
-    $diskpartFile = Join-Path $env:TEMP "diskpart_wpa.txt"
-    @"
+        # Hide account from logon screen
+        $regPath = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon\SpecialAccounts\UserList'
+        if (-not (Test-Path -Path $regPath)) {
+            New-Item -Path $regPath -Force | Out-Null
+        }
+        New-ItemProperty -Path $regPath -Name 'UTIPCAdmin' -Value 0 -PropertyType DWord -Force | Out-Null
+
+        Write-Verbose 'UTIPCAdmin configured: password set, never expires, disabled & hidden.'
+    }
+
+    # Explicitly disable any account literally named "Administrator"
+    Invoke-Safe -Context 'Disable Administrator account' -Action {
+        Disable-LocalUser -Name 'Administrator' -ErrorAction SilentlyContinue
+    }
+
+    Write-Host 'Local accounts configured.' -ForegroundColor Green
+
+    # =======================================================================
+    # Disk C - permissions + half-size partition
+    # =======================================================================
+    Write-Section 'Disk C: permissions & partition'
+
+    Invoke-Safe -Context 'Take ownership C:' -Action {
+        & takeown.exe /F 'C:\' /R /D Y 2>$null | Out-Null
+    }
+
+    Invoke-Safe -Context 'Grant Everyone Full Control on C:' -Action {
+        & icacls.exe 'C:\' /grant 'Everyone:(OI)(CI)F' /T /C /Q 2>$null | Out-Null
+        & icacls.exe 'C:\' /grant 'Users:(OI)(CI)M' /T /C /Q 2>$null | Out-Null
+        Write-Verbose 'Granted Everyone Full Control (read/write/all) on C:\.'
+    }
+
+    Invoke-Safe -Context 'Create half-size partition' -Action {
+        $volume = Get-Volume -DriveLetter C -ErrorAction Stop
+        $totalBytes = $volume.Size
+        $halfMegabytes = [math]::Floor($totalBytes / 2 / 1MB)
+        Write-Verbose ("C: total ~ {0:N2} GB; shrinking by ~ {1:N2} GB." -f ($totalBytes / 1GB), ($halfMegabytes / 1024))
+
+        $diskpartFile = Join-Path -Path ([System.IO.Path]::GetTempPath()) -ChildPath 'diskpart_wpa.txt'
+        @"
 select volume C
-shrink desired=$halfMB
+shrink desired=$halfMegabytes
 create partition primary
 format fs=ntfs quick label=Data
-assign letter=D
-"@ | Out-File -FilePath $diskpartFile -Encoding ASCII -Force
+assign letter=$NewPartitionLetter
+"@ | Set-Content -Path $diskpartFile -Encoding ASCII
 
-    diskpart /s $diskpartFile
-    Remove-Item $diskpartFile -ErrorAction SilentlyContinue
-    Write-Host "Partition creation attempted (see diskpart output above)."
-} catch {
-    Write-Warning "Partition step failed: $_"
-}
-
-# ============================================================
-# services.msc
-# ============================================================
-Write-Host ""
-Write-Host "=== Opening services.msc ===" -ForegroundColor Cyan
-Start-Process "services.msc" -ErrorAction SilentlyContinue
-Write-Host "services.msc launched."
-
-# ============================================================
-# Task 6 - Disable Event Log Services via Group Policy
-# ============================================================
-Write-Host ""
-Write-Host "=== Task 6: Disable Event Log services (GPO) ===" -ForegroundColor Cyan
-
-# Disable via Group Policy registry keys (machine scope)
-$gpoBase = "HKLM:\SOFTWARE\Policies\Microsoft\Windows"
-# Disable Event Viewer (restrict MMC snap-in for Event Viewer)
-$mmcRestrict = "HKLM:\SOFTWARE\Policies\Microsoft\MMC"
-if (-not (Test-Path $mmcRestrict)) { New-Item -Path $mmcRestrict -Force | Out-Null }
-# Mark Event Viewer snap-in as restricted (CLSID {975797FC-4E2A-11D0-B702-00C04FD8DBF7})
-$evClsid = "{975797FC-4E2A-11D0-B702-00C04FD8DBF7}"
-$restrictPath = Join-Path $mmcRestrict $evClsid
-if (-not (Test-Path $restrictPath)) { New-Item -Path $restrictPath -Force | Out-Null }
-Set-ItemProperty -Path $restrictPath -Name "Restrict_Run" -Value 1 -Type DWord -Force
-
-# Disable Windows Event Log service startup
-foreach ($svc in @("EventLog", "Wecsvc", "EventSystem", "WdiServiceHost", "WdiSystemHost")) {
-    Stop-Service -Name $svc -Force -ErrorAction SilentlyContinue
-    Set-Service -Name $svc -StartupType Disabled -ErrorAction SilentlyContinue
-    sc.exe config $svc start= disabled 2>$null | Out-Null
-}
-
-# Clear all event logs
-try {
-    wevtutil el 2>$null | ForEach-Object {
-        wevtutil cl "$_" 2>$null
+        & diskpart.exe /s $diskpartFile
+        Remove-Item -Path $diskpartFile -ErrorAction SilentlyContinue
+        Write-Verbose 'Partition creation attempted (see diskpart output above).'
     }
-    Write-Host "Event logs cleared."
-} catch {
-    Write-Warning "Clearing event logs failed: $_"
+
+    Write-Host 'Disk C permissions & partition step done.' -ForegroundColor Green
+
+    # =======================================================================
+    # services.msc
+    # =======================================================================
+    Write-Section 'Opening services.msc'
+    Invoke-Safe -Context 'Launch services.msc' -Action {
+        Start-Process -FilePath 'services.msc' -ErrorAction SilentlyContinue
+        Write-Verbose 'services.msc launched.'
+    }
+
+    # =======================================================================
+    # Task 6 - Disable Event Log services via Group Policy
+    # =======================================================================
+    Write-Section 'Task 6: Disable Event Log services (GPO)'
+
+    Invoke-Safe -Context 'Restrict Event Viewer MMC snap-in' -Action {
+        $mmcRestrictPath = 'HKLM:\SOFTWARE\Policies\Microsoft\MMC'
+        if (-not (Test-Path -Path $mmcRestrictPath)) {
+            New-Item -Path $mmcRestrictPath -Force | Out-Null
+        }
+        $eventViewerClsid = '{975797FC-4E2A-11D0-B702-00C04FD8DBF7}'
+        $restrictPath = Join-Path -Path $mmcRestrictPath -ChildPath $eventViewerClsid
+        if (-not (Test-Path -Path $restrictPath)) {
+            New-Item -Path $restrictPath -Force | Out-Null
+        }
+        New-ItemProperty -Path $restrictPath -Name 'Restrict_Run' -Value 1 -PropertyType DWord -Force | Out-Null
+        Write-Verbose 'Event Viewer snap-in restricted via GPO registry.'
+    }
+
+    Invoke-Safe -Context 'Disable event log services' -Action {
+        foreach ($serviceName in @('EventLog', 'Wecsvc', 'EventSystem', 'WdiServiceHost', 'WdiSystemHost')) {
+            Stop-Service -Name $serviceName -Force -ErrorAction SilentlyContinue
+            Set-Service -Name $serviceName -StartupType Disabled -ErrorAction SilentlyContinue
+            & sc.exe config $serviceName start= disabled 2>$null | Out-Null
+        }
+        Write-Verbose 'Event log related services disabled.'
+    }
+
+    Invoke-Safe -Context 'Clear event logs' -Action {
+        $logs = & wevtutil.exe el 2>$null
+        foreach ($logName in $logs) {
+            if (-not [string]::IsNullOrWhiteSpace($logName)) {
+                & wevtutil.exe cl "$logName" 2>$null
+            }
+        }
+        Write-Verbose 'Event logs cleared.'
+    }
+
+    Write-Host 'Event Log services disabled & logs cleared.' -ForegroundColor Green
+
+    Write-Host ''
+    Write-Host '=== All tasks completed ===' -ForegroundColor Green
 }
-
-# Disable event logging via registry (CrashOnAuditFail style not needed); set MaxSize small? skip.
-# Group Policy: "Turn off Event Viewer" not standard; also disable via service control manager already done.
-
-Write-Host ""
-Write-Host "=== All tasks completed ===" -ForegroundColor Green
+finally {
+    try { Stop-Transcript -ErrorAction SilentlyContinue | Out-Null } catch { }
+}
