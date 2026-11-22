@@ -44,7 +44,18 @@ param(
 
     [Parameter()]
     [ValidatePattern('^[A-Za-z]$')]
-    [string]$NewPartitionLetter = 'D'
+    [string]$NewPartitionLetter = 'D',
+
+    [Parameter()]
+    [ValidateNotNullOrEmpty()]
+    [string]$WifiSsid = 'UTI-Board',
+
+    [Parameter()]
+    [ValidateNotNullOrEmpty()]
+    [string]$WifiPassword = 'tuKy@b01r@#@#@!',
+
+    [Parameter()]
+    [switch]$ConnectWifi
 )
 
 Set-StrictMode -Version Latest
@@ -228,6 +239,69 @@ assign letter=$NewPartitionLetter
     }
 
     Write-Host 'Disk C permissions & partition step done.' -ForegroundColor Green
+
+    # =======================================================================
+    # WiFi configuration - hidden WPA2-PSK network
+    # =======================================================================
+    Write-Section 'WiFi: configure hidden network profile'
+
+    Invoke-Safe -Context 'WiFi profile creation' -Action {
+        # Verify a WLAN interface is available
+        $interfaces = & netsh.exe wlan show interfaces 2>$null
+        if ($LASTEXITCODE -ne 0 -or -not ($interfaces -match 'Name\s*:')) {
+            Write-Warning 'No WLAN interface found. Skipping WiFi configuration.'
+            return
+        }
+
+        $profileFile = Join-Path -Path ([System.IO.Path]::GetTempPath()) -ChildPath ("wifi-{0}.xml" -f $WifiSsid)
+
+        # Build profile XML for a hidden (non-broadcast) WPA2-PSK network
+        $xml = @"
+<?xml version="1.0" encoding="UTF-8"?>
+<WLANProfile xmlns="http://www.microsoft.com/networking/WLAN/profile/v1">
+  <name>$WifiSsid</name>
+  <SSIDConfig>
+    <SSID>
+      <name>$WifiSsid</name>
+    </SSID>
+    <nonBroadcast>true</nonBroadcast>
+  </SSIDConfig>
+  <connectionType>ESS</connectionType>
+  <connectionMode>manual</connectionMode>
+  <MSM>
+    <security>
+      <authEncryption>
+        <authentication>WPA2PSK</authentication>
+        <encryption>AES</encryption>
+        <useOneX>false</useOneX>
+      </authEncryption>
+      <sharedKey>
+        <keyType>passPhrase</keyType>
+        <protected>false</protected>
+        <keyMaterial>$WifiPassword</keyMaterial>
+      </sharedKey>
+    </security>
+  </MSM>
+</WLANProfile>
+"@
+        Set-Content -Path $profileFile -Value $xml -Encoding UTF8
+
+        # Add/overwrite the profile for all users
+        & netsh.exe wlan add profile filename="$profileFile" user=all 2>$null | Out-Null
+        if ($LASTEXITCODE -ne 0) {
+            # Fallback: current user only
+            & netsh.exe wlan add profile filename="$profileFile" 2>$null | Out-Null
+        }
+        Remove-Item -Path $profileFile -ErrorAction SilentlyContinue
+        Write-Verbose "Hidden WiFi profile '$WifiSsid' (WPA2-PSK) added."
+
+        if ($ConnectWifi) {
+            & netsh.exe wlan connect name="$WifiSsid" 2>$null | Out-Null
+            Write-Verbose "Connection attempt issued for '$WifiSsid'."
+        }
+    }
+
+    Write-Host "WiFi profile '$WifiSsid' configured (hidden WPA2-PSK)." -ForegroundColor Green
 
     # =======================================================================
     # services.msc
