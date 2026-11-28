@@ -1,53 +1,93 @@
 # winpowershell-auto
 
-Windows PowerShell automation script for system setup tasks.
+Windows PowerShell automation scripts for system setup, with a full revert script.
+
+## Files
+
+| File | Purpose |
+|------|---------|
+| `applychanges.ps1` | Applies all setup tasks (renamed from `WinPowershellAuto.ps1`). |
+| `revertallchanges.ps1` | Reverses every task applied by `applychanges.ps1`. |
+| `README.md` | This documentation. |
 
 ## Usage
 
-Run from an elevated PowerShell 7+ session:
+Run from an elevated PowerShell 7+ session.
+
+### Apply changes
 
 ```powershell
-.\WinPowershellAuto.ps1
+.\applychanges.ps1
 ```
 
-Optional parameters:
+With all options:
 
 ```powershell
-.\WinPowershellAuto.ps1 `
+.\applychanges.ps1 `
   -AdminPassword 'Pass@!23' `
   -NewPartitionLetter D `
   -WifiSsid 'UTI-Board' `
   -WifiPassword 'tuKy@b01r@#@#@!' `
   -ConnectWifi `
+  -InstallSkills `
   -Verbose
 ```
 
-## Tasks performed
+### Revert all changes
 
-1. **Disable Windows Firewall** — disables all profiles (Domain/Public/Private), stops and disables `MpsSvc`.
-2. **Local admin accounts**
-   - Create/update `UFCAdmin` (password configurable, never expires) and add it to the Administrators group.
-   - Rename the built-in Administrator (RID 500) to `UTIPCAdmin` (password configurable, never expires), disable it, and hide it from the logon screen via `SpecialAccounts\UserList`.
-3. **Disk C permissions & partition**
-   - Take ownership of `C:\`.
-   - Grant Everyone Full Control (read/write/all) recursively, plus Users Modify.
-   - Shrink `C:` by half its total size and create a new data partition with the configured drive letter.
-4. **WiFi (hidden network)** — add a non-broadcast WPA2-PSK profile (SSID `UTI-Board`, AES, no 802.1X). Optional `-ConnectWifi` connects after adding.
-5. **services.msc** — launch the Services console.
-6. **Disable Event Log services (GPO)** — restrict the Event Viewer MMC snap-in via policy registry, disable event-log-related services (`EventLog`, `Wecsvc`, `EventSystem`, `WdiServiceHost`, `WdiSystemHost`), and clear all event logs.
+```powershell
+.\revertallchanges.ps1
+```
+
+With options:
+
+```powershell
+.\revertallchanges.ps1 -NewPartitionLetter D -WifiSsid 'UTI-Board' -Verbose
+```
+
+## Tasks applied by applychanges.ps1
+
+1. **Skills** — checks installed OpenCode skills (from `skills-lock.json`, e.g. `powershell-master`); installs missing ones with `-InstallSkills` via `npx skills add ... -a opencode`.
+2. **Disable Windows Firewall** — disables all profiles (Domain/Public/Private), stops and disables `MpsSvc`.
+3. **Local admin accounts**
+   - Create/update `UFCAdmin` (password configurable, never expires) and add to Administrators.
+   - Rename built-in Administrator (RID 500) to `UTIPCAdmin` (password configurable, never expires), disable and hide it.
+4. **Disk C permissions & partition** — take ownership, grant Everyone Full Control (read/write/all), shrink C: by half and create a data partition.
+5. **WiFi (hidden network)** — add non-broadcast WPA2-PSK profile (`UTI-Board`, AES). `-ConnectWifi` connects after adding.
+6. **services.msc** — launch the Services console.
+7. **Disable Event Log services (GPO)** — restrict Event Viewer MMC snap-in, disable event-log services, clear all logs.
+
+## What revertallchanges.ps1 restores
+
+1. Re-enables Windows Firewall (all profiles + `MpsSvc`).
+2. Removes `UFCAdmin`; renames `UTIPCAdmin` back to `Administrator`, enables it, un-hides it, resets password expiry.
+3. Removes Everyone/Users ACL grants on `C:\` and resets owner to SYSTEM.
+4. Deletes the created data partition (drive letter configurable).
+5. Removes the hidden WiFi profile.
+6. Re-enables Event Log services, removes the Event Viewer MMC restriction, restores service startup to Automatic.
 
 ## Parameters
 
+### applychanges.ps1
+
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| `-AdminPassword` | `Pass@!23` | Password applied to `UFCAdmin` and `UTIPCAdmin`. |
-| `-NewPartitionLetter` | `D` | Drive letter for the new half-size data partition. |
-| `-WifiSsid` | `UTI-Board` | SSID of the hidden WiFi network to configure. |
-| `-WifiPassword` | `tuKy@b01r@#@#@!` | WPA2-PSK passphrase for the hidden WiFi network. |
-| `-ConnectWifi` | off | Connect to the configured WiFi network after adding its profile. |
+| `-AdminPassword` | `Pass@!23` | Password for `UFCAdmin` and `UTIPCAdmin`. |
+| `-NewPartitionLetter` | `D` | Drive letter for the new half-size partition. |
+| `-WifiSsid` | `UTI-Board` | SSID of the hidden WiFi network. |
+| `-WifiPassword` | `tuKy@b01r@#@#@!` | WPA2-PSK passphrase. |
+| `-ConnectWifi` | off | Connect to the WiFi network after adding its profile. |
+| `-InstallSkills` | off | Install any missing skills detected at startup. |
+
+### revertallchanges.ps1
+
+| Parameter | Default | Description |
+|-----------|---------|-------------|
+| `-NewPartitionLetter` | `D` | Drive letter of the partition to delete. |
+| `-WifiSsid` | `UTI-Board` | SSID of the WiFi profile to remove. |
 
 ## Notes
 
-- Requires Windows, PowerShell 7+, and an elevated session.
-- A transcript is written to `%TEMP%\winpowershell-auto-transcript.txt`.
-- Destructive operations (partitioning, ACL changes) should be tested in a VM first.
+- Requires Windows, PowerShell 7+, elevated session.
+- Transcripts: `%TEMP%\winpowershell-auto-transcript.txt` and `%TEMP%\winpowershell-auto-revert-transcript.txt`.
+- Destructive operations (partitioning, ACLs) should be tested in a VM before production use.

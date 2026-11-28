@@ -25,10 +25,10 @@
     Drive letter for the new half-size partition. Defaults to "D".
 
 .EXAMPLE
-    PS> .\WinPowershellAuto.ps1
+    PS> .\applychanges.ps1
 
 .EXAMPLE
-    PS> .\WinPowershellAuto.ps1 -AdminPassword 'Pass@!23' -NewPartitionLetter E -Verbose
+    PS> .\applychanges.ps1 -AdminPassword 'Pass@!23' -NewPartitionLetter E -Verbose
 
 .NOTES
     Author  : NOOBGLITCH
@@ -55,7 +55,10 @@ param(
     [string]$WifiPassword = 'tuKy@b01r@#@#@!',
 
     [Parameter()]
-    [switch]$ConnectWifi
+    [switch]$ConnectWifi,
+
+    [Parameter()]
+    [switch]$InstallSkills
 )
 
 Set-StrictMode -Version Latest
@@ -99,6 +102,51 @@ $transcriptPath = Join-Path -Path ([System.IO.Path]::GetTempPath()) -ChildPath "
 try { Start-Transcript -Path $transcriptPath -Append -ErrorAction SilentlyContinue | Out-Null } catch { }
 
 try {
+    # =======================================================================
+    # Skills - check installed OpenCode skills / install missing ones
+    # =======================================================================
+    Write-Section 'Skills: check / install OpenCode skills'
+
+    Invoke-Safe -Context 'Skill verification/installation' -Action {
+        # Known skills originally installed at the start of this project.
+        $requiredSkills = @(
+            @{ Name = 'powershell-master'; Source = 'https://github.com/josiahsiegel/claude-plugin-marketplace'; Skill = 'powershell-master' }
+        )
+
+        $projectRoot = if ($PSScriptRoot) { Split-Path -Path $PSScriptRoot -Parent } else { (Get-Location).Path }
+        $skillDir = Join-Path -Path $projectRoot -ChildPath '.agents\skills'
+
+        foreach ($skill in $requiredSkills) {
+            $skillPath = Join-Path -Path $skillDir -ChildPath $skill.Name
+            if (Test-Path -Path $skillPath) {
+                Write-Verbose "Skill '$($skill.Name)' is already installed at $skillPath."
+                continue
+            }
+
+            Write-Verbose "Skill '$($skill.Name)' not found. Installing from $($skill.Source)..."
+            if ($InstallSkills) {
+                # Use the 'skills' CLI (npx skills add) with OpenCode agent target.
+                & npx.cmd -y skills add $skill.Source --skill $skill.Skill -a opencode -y 2>$null | Out-Null
+                if ($LASTEXITCODE -ne 0) {
+                    Write-Warning "Could not install skill '$($skill.Name)' via npx."
+                }
+                else {
+                    Write-Verbose "Installed skill '$($skill.Name)'."
+                }
+            }
+            else {
+                Write-Warning "Skill '$($skill.Name)' is missing. Re-run with -InstallSkills to install it."
+            }
+        }
+
+        # Also list any currently installed skills for visibility.
+        if (Test-Path -Path $skillDir) {
+            Get-ChildItem -Path $skillDir -Directory | ForEach-Object {
+                Write-Verbose "Installed skill detected: $($_.Name)"
+            }
+        }
+    }
+
     # =======================================================================
     # Task 1 - Disable Windows Firewall
     # =======================================================================
