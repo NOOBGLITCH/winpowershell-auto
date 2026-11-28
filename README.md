@@ -8,6 +8,7 @@ Windows PowerShell automation scripts for system setup, with a full revert scrip
 |------|---------|
 | `applychanges.ps1` | Applies all setup tasks (renamed from `WinPowershellAuto.ps1`). |
 | `revertallchanges.ps1` | Reverses every task applied by `applychanges.ps1`. |
+| `skills.md` | Documents the `powershell-master` skill used for both scripts, install/verify commands and references. |
 | `README.md` | This documentation. |
 
 ## Usage
@@ -85,6 +86,21 @@ With options:
 |-----------|---------|-------------|
 | `-NewPartitionLetter` | `D` | Drive letter of the partition to delete. |
 | `-WifiSsid` | `UTI-Board` | SSID of the WiFi profile to remove. |
+
+## Skills
+
+Both scripts were authored using the `powershell-master` skill from
+[JosiahSiegel/claude-plugin-marketplace](https://github.com/josiahsiegel/claude-plugin-marketplace).
+See [skills.md](skills.md) for install/verify commands, the skill references
+used, and how the skill shaped both scripts.
+
+Quick install (from the parent projects directory):
+
+```sh
+npx skills add https://github.com/josiahsiegel/claude-plugin-marketplace --skill powershell-master -a opencode -y
+```
+
+`applychanges.ps1 -InstallSkills` also installs missing skills automatically.
 
 ## Notes
 
