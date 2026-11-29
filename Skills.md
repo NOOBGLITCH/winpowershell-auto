@@ -4,8 +4,8 @@ This project uses the `powershell-master` skill from
 [JosiahSiegel/claude-plugin-marketplace](https://github.com/josiahsiegel/claude-plugin-marketplace)
 for authoring and reviewing both PowerShell scripts:
 
-- `applychanges.ps1`
-- `revertallchanges.ps1`
+- `Applychanges.ps1`
+- `Revertallchanges.ps1`
 
 The skill provides PowerShell 7+ best practices, cross-platform patterns,
 security guidance, CI/CD integration and cmdlet syntax mastery that were used
@@ -28,7 +28,7 @@ Or on Linux/macOS/Termux:
 npx skills add https://github.com/josiahsiegel/claude-plugin-marketplace --skill powershell-master -a opencode -y
 ```
 
-`applychanges.ps1` checks for this skill at startup (stage 8) and **only
+`Applychanges.ps1` checks for this skill at startup (stage 8) and **only
 verifies** it. The scripts never install skills — there is no `-InstallSkills`
 parameter and no `npx` call. If the skill is missing, a warning is printed and
 stage 8 reports `NOT APPLIED`; install it manually with the command above.
@@ -43,7 +43,7 @@ stage 8 reports `NOT APPLIED`; install it manually with the command above.
 
 ## How the skill shaped the scripts
 
-### applychanges.ps1
+### Applychanges.ps1
 
 - `#Requires -Version 7.0` and `#Requires -RunAsAdministrator`.
 - `[CmdletBinding()]` with validated parameters and `Set-StrictMode -Version Latest`.
@@ -54,9 +54,9 @@ stage 8 reports `NOT APPLIED`; install it manually with the command above.
 - Tasks: firewall, accounts, disk C permissions/partition, hidden WiFi profile,
   services.msc, Event Log GPO disable, plus skill verification/install.
 
-### revertallchanges.ps1
+### Revertallchanges.ps1
 
-- Mirrors the same structure and conventions as `applychanges.ps1`.
+- Mirrors the same structure and conventions as `Applychanges.ps1`.
 - Same `#Requires`, strict mode, helpers and transcript approach.
 - Reverses every task: firewall, accounts, C:\ ACLs, partition, WiFi profile,
   Event Log services/GPO.

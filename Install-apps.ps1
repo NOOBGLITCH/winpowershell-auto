@@ -7,7 +7,7 @@
     Chrome, Adobe Acrobat Reader, Zoom and TeamViewer with winget. If you
     answer N (or anything else), nothing is installed.
 
-    This script is NOT called by applychanges.ps1 and is NOT run
+    This script is NOT called by Applychanges.ps1 and is NOT run
     automatically. Run it yourself only when you want the prompt.
 #>
 

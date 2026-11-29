@@ -3,7 +3,7 @@
 Windows PowerShell automation scripts for system setup, with a full revert
 script and built-in verification.
 
-> ⚠️ **Warning:** `applychanges.ps1` is highly destructive. It disables the
+> ⚠️ **Warning:** `Applychanges.ps1` is highly destructive. It disables the
 > firewall and event logging, grants Everyone ownership/full control on `C:`
 > and `D:`, shrinks the system volume, deletes the recycle bin, and creates
 > enabled admin accounts with a hardcoded password. Test in a VM first.
@@ -12,11 +12,11 @@ script and built-in verification.
 
 | File | Purpose |
 |------|---------|
-| `applychanges.ps1` | Applies all setup tasks in a fixed 9-stage order (v2.1.0). |
-| `revertallchanges.ps1` | Reverses every task applied by `applychanges.ps1` (v2.1.0). |
-| `verify-d.ps1` | Read-only check of the D:\ "replace child permissions with inheritable entries" state. |
-| `install-apps.ps1` | Optional installer that **asks yes/no** before installing Chrome, Adobe Reader, Zoom and TeamViewer. Never run by the other scripts. |
-| `skills.md` | Documents the `powershell-master` skill, install/verify commands and references. |
+| `Applychanges.ps1` | Applies all setup tasks in a fixed 9-stage order (v2.1.0). |
+| `Revertallchanges.ps1` | Reverses every task applied by `Applychanges.ps1` (v2.1.0). |
+| `Verify-d.ps1` | Read-only check of the D:\ "replace child permissions with inheritable entries" state. |
+| `Install-apps.ps1` | Optional installer that **asks yes/no** before installing Chrome, Adobe Reader, Zoom and TeamViewer. Never run by the other scripts. |
+| `Skills.md` | Documents the `powershell-master` skill, install/verify commands and references. |
 | `README.md` | This documentation. |
 
 ## Usage
@@ -26,13 +26,13 @@ script and built-in verification.
 Run from an elevated PowerShell 7+ session:
 
 ```powershell
-.\applychanges.ps1
+.\Applychanges.ps1
 ```
 
 With all options:
 
 ```powershell
-.\applychanges.ps1 `
+.\Applychanges.ps1 `
   -AdminPassword 'Pass@!23' `
   -NewPartitionLetter D `
   -WifiSsid 'UTI-Board' `
@@ -44,18 +44,18 @@ With all options:
 ### Revert all changes
 
 ```powershell
-.\revertallchanges.ps1
+.\Revertallchanges.ps1
 ```
 
 With options:
 
 ```powershell
-.\revertallchanges.ps1 -NewPartitionLetter D -WifiSsid 'UTI-Board' -Verbose
+.\Revertallchanges.ps1 -NewPartitionLetter D -WifiSsid 'UTI-Board' -Verbose
 ```
 
 ## Apply flow (execution order)
 
-Printed at startup by `applychanges.ps1`. Each stage is wrapped in
+Printed at startup by `Applychanges.ps1`. Each stage is wrapped in
 `Invoke-Safe`, so a failure warns but does not abort later stages.
 
 | # | Stage | Action |
@@ -75,7 +75,7 @@ the verifier then reports that stage as `NOT APPLIED`.
 
 ## Revert flow (execution order)
 
-`revertallchanges.ps1` mirrors the apply flow in reverse:
+`Revertallchanges.ps1` mirrors the apply flow in reverse:
 
 | # | Stage | Action |
 |---|-------|--------|
@@ -93,8 +93,8 @@ the verifier then reports that stage as `NOT APPLIED`.
 
 Both scripts print the stage plan at startup and a **Verification Summary** at
 the end. Each row reports `APPLIED` / `NOT APPLIED`
-(`applychanges.ps1`) or `REVERTED` / `NOT REVERTED`
-(`revertallchanges.ps1`), with a detail line showing what was checked. Checks
+(`Applychanges.ps1`) or `REVERTED` / `NOT REVERTED`
+(`Revertallchanges.ps1`), with a detail line showing what was checked. Checks
 inspect actual system state (ACL owners, service status, registry values,
 volume/file system, group membership), not just whether a command ran.
 Warnings from failed operations are printed as stages run.
@@ -115,7 +115,7 @@ The **account stage is verified step by step**:
 
 ## Parameters
 
-### applychanges.ps1
+### Applychanges.ps1
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
@@ -125,7 +125,7 @@ The **account stage is verified step by step**:
 | `-WifiPassword` | `tuKy@b01r@#@#@!` | WPA2-PSK passphrase (stored in plaintext). |
 | `-ConnectWifi` | off | Connect to the WiFi network after adding its profile. |
 
-### revertallchanges.ps1
+### Revertallchanges.ps1
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
@@ -136,7 +136,7 @@ The **account stage is verified step by step**:
 
 Both scripts were authored using the `powershell-master` skill from
 [JosiahSiegel/claude-plugin-marketplace](https://github.com/josiahsiegel/claude-plugin-marketplace).
-See [skills.md](skills.md) for install/verify commands, the skill references
+See [Skills.md](Skills.md) for install/verify commands, the skill references
 used, and how the skill shaped both scripts.
 
 Quick install (from the parent projects directory):

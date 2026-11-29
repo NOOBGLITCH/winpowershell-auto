@@ -3,11 +3,11 @@
 
 <#
 .SYNOPSIS
-    winpowershell-auto: revert all changes made by applychanges.ps1, with
+    winpowershell-auto: revert all changes made by Applychanges.ps1, with
     built-in verification.
 
 .DESCRIPTION
-    Reverses every task performed by applychanges.ps1, in this order:
+    Reverses every task performed by Applychanges.ps1, in this order:
       1. Users         - remove UFCAdmin, rename UTIPCAdmin (RID 500) back to
                          "Administrator", enable it, un-hide it, reset expiry.
                          Each sub-step is verified individually.

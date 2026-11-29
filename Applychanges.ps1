@@ -44,7 +44,7 @@
     Connect to the WiFi network after adding the profile.
 
 .EXAMPLE
-    PS> .\applychanges.ps1 -Verbose
+    PS> .\Applychanges.ps1 -Verbose
 
 .NOTES
     Author  : NOOBGLITCH
@@ -499,7 +499,8 @@ assign letter=$NewPartitionLetter
     # FAST: root-only changes on C:\. Walking every file with /R and /T takes
     # many minutes; the inheritable (OI)(CI) ACE at the root covers new items.
     Invoke-Safe -Context 'Everyone ownership + Full Control on C: (root)' -Action {
-        & takeown.exe /F 'C:\' /D Y 2>$null | Out-Null
+        # /D is only valid together with /R - omit it for a root-only takeown.
+        & takeown.exe /F 'C:\' 2>$null | Out-Null
         & icacls.exe 'C:\' /grant 'Everyone:(OI)(CI)F' /C /Q 2>$null | Out-Null
         & icacls.exe 'C:\' /grant 'Users:(OI)(CI)M' /C /Q 2>$null | Out-Null
         & icacls.exe 'C:\' /setowner 'Everyone' /C /Q 2>$null | Out-Null
@@ -508,10 +509,22 @@ assign letter=$NewPartitionLetter
 
     $dataRoot = "${NewPartitionLetter}:\"
     Invoke-Safe -Context 'Everyone ownership + inheritable permissions on D:' -Action {
-        & takeown.exe /F $dataRoot /R /D Y 2>$null | Out-Null
+        & takeown.exe /F $dataRoot 2>$null | Out-Null
         & icacls.exe $dataRoot /reset /T /C /Q 2>$null | Out-Null
-        & icacls.exe $dataRoot /grant 'Everyone:(OI)(CI)F' /T /C /Q 2>$null | Out-Null
-        & icacls.exe $dataRoot /setowner 'Everyone' /T /C /Q 2>$null | Out-Null
+        # Grant on the ROOT only (no /T): children inherit the ACE, which is
+        # what the "replace child permissions with inheritable entries"
+        # checkbox requires. Using /T would add explicit ACEs to children.
+        & icacls.exe $dataRoot /grant 'Everyone:(OI)(CI)F' /C /Q 2>$null | Out-Null
+        # icacls /setowner Everyone /T is rejected on a volume root
+        # ("would create an un-usable ACL"); set the root owner via .NET.
+        try {
+            $acl = Get-Acl -LiteralPath $dataRoot -ErrorAction Stop
+            $acl.SetOwner([System.Security.Principal.SecurityIdentifier]::new('S-1-1-0'))
+            Set-Acl -LiteralPath $dataRoot -AclObject $acl -ErrorAction Stop
+        }
+        catch {
+            Write-Warning "Could not set D: owner to Everyone: $($_.Exception.Message)"
+        }
         Write-Verbose "${NewPartitionLetter}: owner=Everyone; child permissions replaced with inheritable entries."
     }
 
