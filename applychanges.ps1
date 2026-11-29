@@ -520,8 +520,10 @@ assign letter=$NewPartitionLetter
     $cOwnerOk = (Get-SafeOwner -Path 'C:\') -match 'Everyone'
     $dOwnerOk = (Get-SafeOwner -Path $dataRoot) -match 'Everyone'
     $aclOk = (Test-EveryoneFullControl -Path 'C:\') -and (Test-EveryoneFullControl -Path $dataRoot)
-    $diskOk = $partOk -and $cOwnerOk -and $dOwnerOk -and $aclOk
+    $inheritOk = Test-InheritedChildAcls -Path $dataRoot
+    $diskOk = $partOk -and $cOwnerOk -and $dOwnerOk -and $aclOk -and $inheritOk
     Add-Verification -Stage '5. Disk + ACL' -Passed $diskOk -Detail "NTFS=$partOk; C: owner Everyone=$cOwnerOk; ${NewPartitionLetter}: owner Everyone=$dOwnerOk; Everyone FullControl=$aclOk"
+    Add-Verification -Stage '5b. D: replace child permissions' -Passed $inheritOk -Detail "inheritable Everyone ACE on ${NewPartitionLetter}:\ root and 0 explicit ACEs on all children (checkbox applied)"
     Write-Host ('Disk stage done: {0}' -f $(if ($diskOk) {'OK'} else {'CHECK'})) -ForegroundColor Green
 
     # =======================================================================
