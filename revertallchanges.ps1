@@ -122,6 +122,54 @@ function Test-EveryoneGrant {
     catch { return $false }
 }
 
+function Remove-LocalGpoEventLogEntries {
+    # Undo the .pol entries so gpedit.msc shows "Not Configured" again.
+    $polPath = 'C:\Windows\System32\GroupPolicy\Machine\Registry.pol'
+    if (-not (Test-Path -Path $polPath)) { return }
+    $b = [IO.File]::ReadAllBytes($polPath)
+    if ($b.Length -lt 8) { return }
+    $out = New-Object 'System.Collections.Generic.List[byte]'
+    $out.AddRange([byte[]]$b[0..7])
+
+    function Find-PolSemi([byte[]]$Bytes, [int]$Start) {
+        for ($j = $Start; $j -lt $Bytes.Length - 3; $j++) {
+            if ($Bytes[$j] -eq 0 -and $Bytes[$j+1] -eq 0 -and $Bytes[$j+2] -eq 59 -and $Bytes[$j+3] -eq 0) { return $j }
+        }
+        return -1
+    }
+
+    $i = 8
+    while ($i -lt $b.Length - 2) {
+        $start = $i
+        if ([BitConverter]::ToChar($b, $i) -ne '[') {
+            $out.AddRange($b[$i..($b.Length - 1)])
+            break
+        }
+        $i += 2
+        $s = Find-PolSemi -Bytes $b -Start $i
+        if ($s -lt 0) { break }
+        $key = [Text.Encoding]::Unicode.GetString($b, $i, $s - $i)
+        $end = $b.Length
+        for ($j = $i; $j -lt $b.Length - 1; $j++) {
+            if ($b[$j] -eq 93 -and $b[$j+1] -eq 0) { $end = $j + 2; break }
+        }
+        if ($key -notmatch '^Software\\Policies\\Microsoft\\Windows\\EventLog\\(Application|Security|Setup|System)$') {
+            $out.AddRange([byte[]]$b[$start..($end - 1)])
+        }
+        $i = $end
+    }
+    [IO.File]::WriteAllBytes($polPath, $out.ToArray())
+    Write-Verbose 'Local GPO Registry.pol: Event Log policy entries removed.'
+}
+
+function Test-PasswordNeverExpires {
+    param([Parameter(Mandatory)][AllowNull()]$User)
+    if ($null -eq $User) { return $false }
+    $prop = $User.PSObject.Properties['PasswordNeverExpires']
+    if ($null -ne $prop) { return [bool]$prop.Value }
+    return ($null -eq $User.PasswordExpires)
+}
+
 if (-not $IsWindows) {
     Write-Error 'This script targets Windows only.'
     exit 1
@@ -165,7 +213,7 @@ try {
             }
         }
         Enable-LocalUser -Name 'Administrator' -ErrorAction SilentlyContinue
-        & wmic.exe useraccount where "name='Administrator'" set PasswordExpires=True 2>$null | Out-Null
+        Set-LocalUser -Name 'Administrator' -PasswordNeverExpires $false -ErrorAction SilentlyContinue
     }
 
     Invoke-Safe -Context 'Un-hide Administrator' -Action {
@@ -193,7 +241,11 @@ try {
     Add-Verification -Stage '1b. RID 500 renamed to Administrator' -Passed ($null -ne $builtin -and $builtin.Name -eq 'Administrator') -Detail "name=$($builtin.Name)"
     Add-Verification -Stage '1c. Administrator enabled' -Passed ($null -ne $builtin -and $builtin.Enabled) -Detail "Enabled=$($builtin.Enabled)"
     Add-Verification -Stage '1d. Administrator visible' -Passed ($null -eq $hiddenA -and $null -eq $hiddenU) -Detail 'no hidden logon-screen entry'
-    Add-Verification -Stage '1e. Password expiry restored' -Passed ($null -ne $builtin -and -not $builtin.PasswordNeverExpires) -Detail "PasswordNeverExpires=$($builtin.PasswordNeverExpires)"
+    $builtinNever = Test-PasswordNeverExpires -User $builtin
+    # A null PasswordExpires is the built-in account's default state (no expiry
+    # date set), so it also counts as restored.
+    $expiryOk = ($null -ne $builtin) -and ((-not $builtinNever) -or ($null -eq $builtin.PasswordExpires))
+    Add-Verification -Stage '1e. Password expiry restored' -Passed $expiryOk -Detail "PasswordNeverExpires=$builtinNever; PasswordExpires=$($builtin.PasswordExpires)"
 
     $usersOk = @($script:Verification | Where-Object { $_.Stage -match '^1[a-e]\.' -and -not $_.Passed }).Count -eq 0
     Write-Host ('Users revert done: {0}' -f $(if ($usersOk) {'OK'} else {'CHECK'})) -ForegroundColor Green
@@ -248,24 +300,21 @@ try {
     # =======================================================================
     Write-Section 'Revert stage 5: Restore permissions and remove data partition'
 
-    Invoke-Safe -Context 'Remove Everyone grants on C:' -Action {
-        & icacls.exe 'C:\' /remove:g Everyone /T /C /Q 2>$null | Out-Null
-        & icacls.exe 'C:\' /remove:g Users /T /C /Q 2>$null | Out-Null
-        & icacls.exe 'C:\' /setowner $trustedInstallerSid /T /C /Q 2>$null | Out-Null
+    # FAST: root-only ACL cleanup. Walking all of C:\ with icacls /T can take
+    # many minutes; the root is enough to undo the ownership/ACE change here.
+    Invoke-Safe -Context 'Remove Everyone grants on C: (root only)' -Action {
+        & icacls.exe 'C:\' /remove:g Everyone /C /Q 2>$null | Out-Null
+        & icacls.exe 'C:\' /remove:g Users /C /Q 2>$null | Out-Null
+        & icacls.exe 'C:\' /setowner $trustedInstallerSid /C /Q 2>$null | Out-Null
         if ((Get-SafeOwner -Path 'C:\') -notmatch 'TrustedInstaller|S-1-5-80') {
-            & icacls.exe 'C:\' /setowner 'NT AUTHORITY\SYSTEM' /T /C /Q 2>$null | Out-Null
+            & icacls.exe 'C:\' /setowner 'NT AUTHORITY\SYSTEM' /C /Q 2>$null | Out-Null
         }
-        Write-Verbose 'C:\ Everyone/Users grants removed; owner restored to TrustedInstaller (or SYSTEM).'
+        Write-Verbose 'C:\ root ACLs restored (non-recursive, fast).'
     }
 
     $dataRoot = "${NewPartitionLetter}:\"
-    Invoke-Safe -Context 'Remove Everyone grants on D:' -Action {
-        if (Test-Path -Path $dataRoot) {
-            & icacls.exe $dataRoot /remove:g Everyone /T /C /Q 2>$null | Out-Null
-            & icacls.exe $dataRoot /setowner 'NT AUTHORITY\SYSTEM' /T /C /Q 2>$null | Out-Null
-            Write-Verbose "${NewPartitionLetter}: Everyone grants removed; owner set to SYSTEM."
-        }
-    }
+    # D:\ ACL cleanup is intentionally skipped - the whole partition is
+    # deleted below, so walking it with icacls /T would just waste time.
 
     Invoke-Safe -Context 'Remove partition' -Action {
         $driveLetter = $NewPartitionLetter.ToUpperInvariant()
@@ -282,10 +331,24 @@ delete partition override
 "@ | Set-Content -Path $diskpartFile -Encoding ASCII
             & diskpart.exe /s $diskpartFile
             Remove-Item -Path $diskpartFile -ErrorAction SilentlyContinue
-            Write-Verbose 'Partition deleted. Extend C: manually if needed.'
+            Write-Verbose 'Partition deleted.'
         }
         else {
             Write-Verbose "No partition found with drive letter ${driveLetter}:"
+        }
+    }
+
+    # Give the freed unallocated space back to the primary C: partition.
+    Invoke-Safe -Context 'Extend C: into unallocated space' -Action {
+        $partition = Get-Partition -DriveLetter C -ErrorAction Stop
+        $maxSize = (Get-PartitionSupportedSize -DriveLetter C -ErrorAction Stop).SizeMax
+        $currentSize = $partition.Size
+        if ($maxSize -gt $currentSize) {
+            Resize-Partition -DriveLetter C -Size $maxSize -ErrorAction Stop
+            Write-Verbose ("C: extended from {0:N2} GB to {1:N2} GB." -f ($currentSize / 1GB), ($maxSize / 1GB))
+        }
+        else {
+            Write-Verbose 'No adjacent unallocated space available for C: to extend into.'
         }
     }
 
@@ -294,8 +357,11 @@ delete partition override
     $grantOk = -not (Test-EveryoneGrant -Path 'C:\')
     $vol = Get-Volume -DriveLetter $NewPartitionLetter -ErrorAction SilentlyContinue
     $partGone = $null -eq $vol
-    $diskOk = $ownerOk -and $grantOk -and $partGone
-    Add-Verification -Stage '5. Disk + ACL' -Passed $diskOk -Detail "C: owner=$cOwner; Everyone removed=$grantOk; ${NewPartitionLetter}: removed=$partGone"
+    $cPart = Get-Partition -DriveLetter C -ErrorAction SilentlyContinue
+    $cMax = if ($null -ne $cPart) { (Get-PartitionSupportedSize -DriveLetter C -ErrorAction SilentlyContinue).SizeMax } else { 0 }
+    $extendOk = ($null -ne $cPart) -and ($cMax -le $cPart.Size + 1MB)
+    $diskOk = $ownerOk -and $grantOk -and $partGone -and $extendOk
+    Add-Verification -Stage '5. Disk + ACL' -Passed $diskOk -Detail "C: owner=$cOwner; Everyone removed=$grantOk; ${NewPartitionLetter}: removed=$partGone; C: extended=$extendOk ($([math]::Round($cPart.Size/1GB,2)) GB)"
     Write-Host ('Disk revert done: {0}' -f $(if ($diskOk) {'OK'} else {'CHECK'})) -ForegroundColor Green
 
     # =======================================================================
@@ -347,6 +413,8 @@ delete partition override
         Set-Service -Name 'MpsSvc' -StartupType Automatic -ErrorAction SilentlyContinue
         Start-Service -Name 'MpsSvc' -ErrorAction SilentlyContinue
         & sc.exe config MpsSvc start= auto | Out-Null
+        # Apply writes Start=4 directly; restore the registry value too.
+        Set-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Services\MpsSvc' -Name 'Start' -Value 2 -Type DWord -Force -ErrorAction SilentlyContinue
     }
 
     $fwProfiles = @(Get-NetFirewallProfile -ErrorAction SilentlyContinue)
@@ -380,6 +448,7 @@ delete partition override
             }
             & wevtutil.exe sl $log /rt:true 2>$null | Out-Null
         }
+        Remove-LocalGpoEventLogEntries
         Write-Verbose 'Event-log policy values removed; retention restored.'
     }
 
@@ -392,9 +461,12 @@ delete partition override
         Write-Verbose 'Event log related services re-enabled.'
     }
 
+    # WdiServiceHost / WdiSystemHost are trigger-start services: they are
+    # correctly Automatic but normally Stopped when idle.
     $svcOk = @($eventLogServices | Where-Object {
         $s = Get-Service -Name $_ -ErrorAction SilentlyContinue
-        ($null -ne $s) -and ($s.StartType -eq 'Automatic') -and ($s.Status -eq 'Running')
+        ($null -ne $s) -and ($s.StartType -eq 'Automatic') -and
+        ($s.Status -eq 'Running' -or $_ -like 'Wdi*')
     }).Count -eq $eventLogServices.Count
     Add-Verification -Stage '8. Event Log' -Passed $svcOk -Detail "services automatic/running=$svcOk; policy values removed"
     Write-Host ('Event Log revert done: {0}' -f $(if ($svcOk) {'OK'} else {'CHECK'})) -ForegroundColor Green

@@ -28,12 +28,10 @@ Or on Linux/macOS/Termux:
 npx skills add https://github.com/josiahsiegel/claude-plugin-marketplace --skill powershell-master -a opencode -y
 ```
 
-`applychanges.ps1` also checks for this skill at startup. If it is missing, run
-the script with `-InstallSkills` to install any required skills automatically:
-
-```powershell
-.\applychanges.ps1 -InstallSkills
-```
+`applychanges.ps1` checks for this skill at startup (stage 8) and **only
+verifies** it. The scripts never install skills — there is no `-InstallSkills`
+parameter and no `npx` call. If the skill is missing, a warning is printed and
+stage 8 reports `NOT APPLIED`; install it manually with the command above.
 
 ## Skill references applied
 
