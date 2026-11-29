@@ -3,20 +3,32 @@
 
 <#
 .SYNOPSIS
-    winpowershell-auto: Windows setup/automation script.
+    winpowershell-auto: Windows setup/automation script with built-in verification.
 
 .DESCRIPTION
-    Performs the requested administrative tasks on Windows:
-      Task 1 - Disable Windows Firewall (all profiles).
-      Task 3 - Create local admin account "UFCAdmin" (password configurable, never expires)
-               and add it to the Administrators group; rename the built-in
-               Administrator account (RID 500) to "UTIPCAdmin" (password configurable,
-               never expires, disabled & hidden from the logon screen).
-      Disk C - Take ownership, grant Everyone Full Control (read/write/all) recursively,
-               then shrink C: by half its total size to create a new data partition.
-      services.msc - Launch the Services console.
-      Task 6 - Disable Event Log services via service control + GPO-style registry,
-               restrict the Event Viewer MMC snap-in, and clear all event logs.
+    Applies changes in this exact order (and prints the plan at startup):
+      1.  WiFi          - hidden WPA2-PSK profile (UTI-Board).
+      2.  Event Log     - disable "Control Event Log behavior..." policy for
+                         Application/Security/Setup/System, disable event log
+                         services, restrict Event Viewer, clear all logs.
+      3.  Firewall      - disable all profiles and MpsSvc (right after Event Log).
+      4.  Remote Access - enable Remote Desktop and Remote Assistance.
+      5.  Disk + ACL    - shrink C: by HALF OF ITS FREE SPACE, create D:, quick-format NTFS;
+                         grant Everyone Full Control and transfer ownership
+                         to Everyone on BOTH C: and D:. On D: only, replace
+                         all child permission entries with inheritable ones.
+      6.  Explorer      - hide protected operating system files; delete
+                         C:\$RECYCLE.BIN.
+      7.  services.msc  - open the Services console.
+      8.  Skills        - verify/install the powershell-master skill.
+      9.  Users         - create UFCAdmin and rename the built-in Administrator
+                         (RID 500) to UTIPCAdmin, set the password (default
+                         Pass@!23), never expires. BOTH accounts are enabled.
+
+    A verification summary is printed at the end showing APPLIED / NOT APPLIED
+    for every stage. The user stage verifies each sub-step individually:
+    account existence, RID 500 rename, Administrators membership, real logon
+    test of the password, password-never-expires, enabled, and not hidden.
 
 .PARAMETER AdminPassword
     Password applied to UFCAdmin and UTIPCAdmin. Defaults to "Pass@!23".
@@ -24,15 +36,21 @@
 .PARAMETER NewPartitionLetter
     Drive letter for the new half-size partition. Defaults to "D".
 
-.EXAMPLE
-    PS> .\applychanges.ps1
+.PARAMETER WifiSsid / WifiPassword
+    Hidden WiFi network name and WPA2-PSK passphrase.
+
+.PARAMETER ConnectWifi
+    Connect to the WiFi network after adding the profile.
+
+.PARAMETER InstallSkills
+    Install missing OpenCode skills via npx.
 
 .EXAMPLE
-    PS> .\applychanges.ps1 -AdminPassword 'Pass@!23' -NewPartitionLetter E -Verbose
+    PS> .\applychanges.ps1 -Verbose
 
 .NOTES
     Author  : NOOBGLITCH
-    Version : 1.1.0
+    Version : 2.1.0
     Requires: Windows, PowerShell 7+, elevated session.
 #>
 
@@ -74,7 +92,6 @@ function Write-Section {
 }
 
 function Invoke-Safe {
-    # Run a script block, reporting failures without aborting the whole script.
     param(
         [Parameter(Mandatory)][scriptblock]$Action,
         [string]$Context = 'operation'
@@ -87,9 +104,86 @@ function Invoke-Safe {
     }
 }
 
-# ---------------------------------------------------------------------------
-# Platform guard
-# ---------------------------------------------------------------------------
+$script:Verification = [System.Collections.Generic.List[object]]::new()
+
+function Add-Verification {
+    param(
+        [Parameter(Mandatory)][string]$Stage,
+        [bool]$Passed = $false,
+        [string]$Detail = ''
+    )
+    $script:Verification.Add([pscustomobject]@{
+        Stage  = $Stage
+        Detail = $Detail
+        Passed = $Passed
+    })
+}
+
+function Show-Verification {
+    param(
+        [string]$PassLabel = 'APPLIED',
+        [string]$FailLabel = 'NOT APPLIED'
+    )
+    Write-Section 'Verification Summary'
+    foreach ($item in $script:Verification) {
+        $label = if ($item.Passed) { $PassLabel } else { $FailLabel }
+        $color = if ($item.Passed) { 'Green' } else { 'Red' }
+        Write-Host ("  [{0}] {1} - {2}" -f $label, $item.Stage, $item.Detail) -ForegroundColor $color
+    }
+    $failed = @($script:Verification | Where-Object { -not $_.Passed }).Count
+    Write-Host ''
+    if ($failed -eq 0) {
+        Write-Host '  All stages verified OK.' -ForegroundColor Green
+    }
+    else {
+        Write-Host ("  {0} stage(s) need attention (see warnings above)." -f $failed) -ForegroundColor Yellow
+    }
+}
+
+function Get-SafeOwner {
+    param([Parameter(Mandatory)][string]$Path)
+    try { return (Get-Acl -Path $Path -ErrorAction Stop).Owner } catch { return '' }
+}
+
+function Test-EveryoneFullControl {
+    param([Parameter(Mandatory)][string]$Path)
+    try {
+        $acl = Get-Acl -Path $Path -ErrorAction Stop
+        return [bool](@($acl.Access | Where-Object {
+            $_.IdentityReference.Value -match 'Everyone' -and
+            $_.FileSystemRights -match 'FullControl'
+        }).Count -gt 0)
+    }
+    catch { return $false }
+}
+
+function Test-LocalPassword {
+    # Confirm the configured password actually works via a real logon attempt.
+    param(
+        [Parameter(Mandatory)][string]$UserName,
+        [Parameter(Mandatory)][string]$Password
+    )
+    try {
+        if (-not ('NativeLogon' -as [type])) {
+            Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class NativeLogon {
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    public static extern bool LogonUser(string user, string domain, string password, int logonType, int provider, out IntPtr token);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool CloseHandle(IntPtr handle);
+}
+'@
+        }
+        $token = [IntPtr]::Zero
+        $result = [NativeLogon]::LogonUser($UserName, $env:COMPUTERNAME, $Password, 3, 0, [ref]$token)
+        if ($token -ne [IntPtr]::Zero) { [void][NativeLogon]::CloseHandle($token) }
+        return $result
+    }
+    catch { return $false }
+}
+
 if (-not $IsWindows) {
     Write-Error 'This script targets Windows only.'
     exit 1
@@ -97,213 +191,35 @@ if (-not $IsWindows) {
 
 $securePassword = ConvertTo-SecureString -String $AdminPassword -AsPlainText -Force
 
-# Optional transcript for auditing
-$transcriptPath = Join-Path -Path ([System.IO.Path]::GetTempPath()) -ChildPath "winpowershell-auto-transcript.txt"
+$transcriptPath = Join-Path -Path ([System.IO.Path]::GetTempPath()) -ChildPath 'winpowershell-auto-transcript.txt'
 try { Start-Transcript -Path $transcriptPath -Append -ErrorAction SilentlyContinue | Out-Null } catch { }
 
 try {
-    # =======================================================================
-    # Skills - check installed OpenCode skills / install missing ones
-    # =======================================================================
-    Write-Section 'Skills: check / install OpenCode skills'
-
-    Invoke-Safe -Context 'Skill verification/installation' -Action {
-        # Known skills originally installed at the start of this project.
-        $requiredSkills = @(
-            @{ Name = 'powershell-master'; Source = 'https://github.com/josiahsiegel/claude-plugin-marketplace'; Skill = 'powershell-master' }
-        )
-
-        $projectRoot = if ($PSScriptRoot) { Split-Path -Path $PSScriptRoot -Parent } else { (Get-Location).Path }
-        $skillDir = Join-Path -Path $projectRoot -ChildPath '.agents\skills'
-
-        foreach ($skill in $requiredSkills) {
-            $skillPath = Join-Path -Path $skillDir -ChildPath $skill.Name
-            if (Test-Path -Path $skillPath) {
-                Write-Verbose "Skill '$($skill.Name)' is already installed at $skillPath."
-                continue
-            }
-
-            Write-Verbose "Skill '$($skill.Name)' not found. Installing from $($skill.Source)..."
-            if ($InstallSkills) {
-                # Use the 'skills' CLI (npx skills add) with OpenCode agent target.
-                & npx.cmd -y skills add $skill.Source --skill $skill.Skill -a opencode -y 2>$null | Out-Null
-                if ($LASTEXITCODE -ne 0) {
-                    Write-Warning "Could not install skill '$($skill.Name)' via npx."
-                }
-                else {
-                    Write-Verbose "Installed skill '$($skill.Name)'."
-                }
-            }
-            else {
-                Write-Warning "Skill '$($skill.Name)' is missing. Re-run with -InstallSkills to install it."
-            }
-        }
-
-        # Also list any currently installed skills for visibility.
-        if (Test-Path -Path $skillDir) {
-            Get-ChildItem -Path $skillDir -Directory | ForEach-Object {
-                Write-Verbose "Installed skill detected: $($_.Name)"
-            }
-        }
-    }
+    Write-Section 'Apply stage plan (execution order)'
+    @(
+        '1.  WiFi          - hidden WPA2-PSK profile'
+        '2.  Event Log     - disable policy, services, and clear logs'
+        '3.  Firewall      - disable all profiles and MpsSvc'
+        '4.  Remote Access - enable Remote Desktop + Remote Assistance'
+        '5.  Disk          - shrink by free/2, create/format D:, Everyone ownership + Full Control on C: and D:'
+        '6.  Explorer      - hide protected OS files, delete C:\$RECYCLE.BIN'
+        '7.  services.msc  - open Services console'
+        '8.  Skills        - verify / install powershell-master'
+        '9.  Users         - create UFCAdmin + rename built-in admin to UTIPCAdmin (both enabled)'
+    ) | ForEach-Object { Write-Host "  $_" }
 
     # =======================================================================
-    # Task 1 - Disable Windows Firewall
+    # 1. WiFi
     # =======================================================================
-    Write-Section 'Task 1: Disabling Windows Firewall'
-
-    Invoke-Safe -Context 'Set-NetFirewallProfile' -Action {
-        Set-NetFirewallProfile -Profile Domain, Public, Private -Enabled False -ErrorAction Stop
-        Write-Verbose 'Firewall profiles (Domain/Public/Private) disabled.'
-    }
-
-    Invoke-Safe -Context 'netsh advfirewall' -Action {
-        netsh advfirewall set allprofiles state off | Out-Null
-        netsh advfirewall set currentprofile state off | Out-Null
-    }
-
-    Invoke-Safe -Context 'Firewall service (MpsSvc)' -Action {
-        Stop-Service -Name 'MpsSvc' -Force -ErrorAction SilentlyContinue
-        Set-Service -Name 'MpsSvc' -StartupType Disabled -ErrorAction SilentlyContinue
-        & sc.exe config MpsSvc start= disabled | Out-Null
-        Write-Verbose 'MpsSvc stopped and disabled.'
-    }
-
-    Write-Host 'Windows Firewall disabled.' -ForegroundColor Green
-
-    # =======================================================================
-    # Task 3 - Local admin accounts
-    # =======================================================================
-    Write-Section 'Task 3: Local admin accounts'
-
-    # --- Create / update UFCAdmin ---
-    Invoke-Safe -Context 'UFCAdmin creation' -Action {
-        $existing = Get-LocalUser -Name 'UFCAdmin' -ErrorAction SilentlyContinue
-        if (-not $existing) {
-            New-LocalUser -Name 'UFCAdmin' `
-                -Password $securePassword `
-                -FullName 'UFC Administrator' `
-                -Description 'UFC admin account' `
-                -PasswordNeverExpires:$true | Out-Null
-            Write-Verbose 'Created local user UFCAdmin.'
-        }
-        else {
-            Set-LocalUser -Name 'UFCAdmin' -Password $securePassword -PasswordNeverExpires:$true
-            Write-Verbose 'Updated existing UFCAdmin account.'
-        }
-    }
-
-    # --- Add UFCAdmin to Administrators group ---
-    Invoke-Safe -Context 'UFCAdmin -> Administrators' -Action {
-        try {
-            Add-LocalGroupMember -Group 'Administrators' -Member 'UFCAdmin' -ErrorAction Stop
-            Write-Verbose 'Added UFCAdmin to Administrators group.'
-        }
-        catch {
-            if ($_.Exception.Message -match 'already a member') {
-                Write-Verbose 'UFCAdmin already in Administrators group.'
-            }
-            else { throw }
-        }
-        & net.exe localgroup Administrators UFCAdmin /add 2>$null | Out-Null
-    }
-
-    # --- Rename built-in Administrator (RID 500) to UTIPCAdmin ---
-    Invoke-Safe -Context 'Built-in Administrator rename' -Action {
-        $builtinAdmin = Get-LocalUser | Where-Object { $_.SID.Value -match '-500$' }
-        if (-not $builtinAdmin) {
-            Write-Warning 'Built-in Administrator (RID 500) not found.'
-            return
-        }
-
-        $oldName = $builtinAdmin.Name
-        Write-Verbose "Found built-in Administrator account: $oldName"
-
-        if ($oldName -ne 'UTIPCAdmin') {
-            try {
-                Rename-LocalUser -Name $oldName -NewName 'UTIPCAdmin'
-                Write-Verbose "Renamed $oldName -> UTIPCAdmin."
-            }
-            catch {
-                Write-Warning "Rename-LocalUser failed: $($_.Exception.Message); trying net user."
-                & net.exe user $oldName UTIPCAdmin /rename 2>$null | Out-Null
-            }
-        }
-
-        Set-LocalUser -Name 'UTIPCAdmin' -Password $securePassword -PasswordNeverExpires:$true -AccountDisabled:$true -ErrorAction SilentlyContinue
-        & net.exe user UTIPCAdmin $AdminPassword /passwordchg:no 2>$null | Out-Null
-        & wmic.exe useraccount where "name='UTIPCAdmin'" set PasswordExpires=False 2>$null | Out-Null
-
-        # Hide account from logon screen
-        $regPath = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon\SpecialAccounts\UserList'
-        if (-not (Test-Path -Path $regPath)) {
-            New-Item -Path $regPath -Force | Out-Null
-        }
-        New-ItemProperty -Path $regPath -Name 'UTIPCAdmin' -Value 0 -PropertyType DWord -Force | Out-Null
-
-        Write-Verbose 'UTIPCAdmin configured: password set, never expires, disabled & hidden.'
-    }
-
-    # Explicitly disable any account literally named "Administrator"
-    Invoke-Safe -Context 'Disable Administrator account' -Action {
-        Disable-LocalUser -Name 'Administrator' -ErrorAction SilentlyContinue
-    }
-
-    Write-Host 'Local accounts configured.' -ForegroundColor Green
-
-    # =======================================================================
-    # Disk C - permissions + half-size partition
-    # =======================================================================
-    Write-Section 'Disk C: permissions & partition'
-
-    Invoke-Safe -Context 'Take ownership C:' -Action {
-        & takeown.exe /F 'C:\' /R /D Y 2>$null | Out-Null
-    }
-
-    Invoke-Safe -Context 'Grant Everyone Full Control on C:' -Action {
-        & icacls.exe 'C:\' /grant 'Everyone:(OI)(CI)F' /T /C /Q 2>$null | Out-Null
-        & icacls.exe 'C:\' /grant 'Users:(OI)(CI)M' /T /C /Q 2>$null | Out-Null
-        Write-Verbose 'Granted Everyone Full Control (read/write/all) on C:\.'
-    }
-
-    Invoke-Safe -Context 'Create half-size partition' -Action {
-        $volume = Get-Volume -DriveLetter C -ErrorAction Stop
-        $totalBytes = $volume.Size
-        $halfMegabytes = [math]::Floor($totalBytes / 2 / 1MB)
-        Write-Verbose ("C: total ~ {0:N2} GB; shrinking by ~ {1:N2} GB." -f ($totalBytes / 1GB), ($halfMegabytes / 1024))
-
-        $diskpartFile = Join-Path -Path ([System.IO.Path]::GetTempPath()) -ChildPath 'diskpart_wpa.txt'
-        @"
-select volume C
-shrink desired=$halfMegabytes
-create partition primary
-format fs=ntfs quick label=Data
-assign letter=$NewPartitionLetter
-"@ | Set-Content -Path $diskpartFile -Encoding ASCII
-
-        & diskpart.exe /s $diskpartFile
-        Remove-Item -Path $diskpartFile -ErrorAction SilentlyContinue
-        Write-Verbose 'Partition creation attempted (see diskpart output above).'
-    }
-
-    Write-Host 'Disk C permissions & partition step done.' -ForegroundColor Green
-
-    # =======================================================================
-    # WiFi configuration - hidden WPA2-PSK network
-    # =======================================================================
-    Write-Section 'WiFi: configure hidden network profile'
+    Write-Section 'Stage 1: WiFi - configure hidden network profile'
 
     Invoke-Safe -Context 'WiFi profile creation' -Action {
-        # Verify a WLAN interface is available
         $interfaces = & netsh.exe wlan show interfaces 2>$null
         if ($LASTEXITCODE -ne 0 -or -not ($interfaces -match 'Name\s*:')) {
             Write-Warning 'No WLAN interface found. Skipping WiFi configuration.'
             return
         }
-
         $profileFile = Join-Path -Path ([System.IO.Path]::GetTempPath()) -ChildPath ("wifi-{0}.xml" -f $WifiSsid)
-
-        # Build profile XML for a hidden (non-broadcast) WPA2-PSK network
         $xml = @"
 <?xml version="1.0" encoding="UTF-8"?>
 <WLANProfile xmlns="http://www.microsoft.com/networking/WLAN/profile/v1">
@@ -333,54 +249,54 @@ assign letter=$NewPartitionLetter
 </WLANProfile>
 "@
         Set-Content -Path $profileFile -Value $xml -Encoding UTF8
-
-        # Add/overwrite the profile for all users
         & netsh.exe wlan add profile filename="$profileFile" user=all 2>$null | Out-Null
         if ($LASTEXITCODE -ne 0) {
-            # Fallback: current user only
             & netsh.exe wlan add profile filename="$profileFile" 2>$null | Out-Null
         }
         Remove-Item -Path $profileFile -ErrorAction SilentlyContinue
-        Write-Verbose "Hidden WiFi profile '$WifiSsid' (WPA2-PSK) added."
-
         if ($ConnectWifi) {
             & netsh.exe wlan connect name="$WifiSsid" 2>$null | Out-Null
             Write-Verbose "Connection attempt issued for '$WifiSsid'."
         }
+        Write-Verbose "Hidden WiFi profile '$WifiSsid' (WPA2-PSK) added."
     }
 
-    Write-Host "WiFi profile '$WifiSsid' configured (hidden WPA2-PSK)." -ForegroundColor Green
+    $wifiProfiles = & netsh.exe wlan show profiles 2>$null
+    $wifiOk = ($LASTEXITCODE -eq 0) -and ("$wifiProfiles" -match [regex]::Escape($WifiSsid))
+    Add-Verification -Stage '1. WiFi profile' -Passed $wifiOk -Detail "'$WifiSsid' present"
+    Write-Host ('WiFi stage done: {0}' -f $(if ($wifiOk) {'OK'} else {'CHECK'})) -ForegroundColor Green
 
     # =======================================================================
-    # services.msc
+    # 2. Event Log
     # =======================================================================
-    Write-Section 'Opening services.msc'
-    Invoke-Safe -Context 'Launch services.msc' -Action {
-        Start-Process -FilePath 'services.msc' -ErrorAction SilentlyContinue
-        Write-Verbose 'services.msc launched.'
-    }
+    Write-Section 'Stage 2: Event Log - disable logging'
 
-    # =======================================================================
-    # Task 6 - Disable Event Log services via Group Policy
-    # =======================================================================
-    Write-Section 'Task 6: Disable Event Log services (GPO)'
+    $eventLogServices = @('EventLog', 'Wecsvc', 'EventSystem', 'WdiServiceHost', 'WdiSystemHost')
+    $policyLogs = @('Application', 'Security', 'Setup', 'System')
 
     Invoke-Safe -Context 'Restrict Event Viewer MMC snap-in' -Action {
         $mmcRestrictPath = 'HKLM:\SOFTWARE\Policies\Microsoft\MMC'
-        if (-not (Test-Path -Path $mmcRestrictPath)) {
-            New-Item -Path $mmcRestrictPath -Force | Out-Null
-        }
+        if (-not (Test-Path -Path $mmcRestrictPath)) { New-Item -Path $mmcRestrictPath -Force | Out-Null }
         $eventViewerClsid = '{975797FC-4E2A-11D0-B702-00C04FD8DBF7}'
         $restrictPath = Join-Path -Path $mmcRestrictPath -ChildPath $eventViewerClsid
-        if (-not (Test-Path -Path $restrictPath)) {
-            New-Item -Path $restrictPath -Force | Out-Null
-        }
+        if (-not (Test-Path -Path $restrictPath)) { New-Item -Path $restrictPath -Force | Out-Null }
         New-ItemProperty -Path $restrictPath -Name 'Restrict_Run' -Value 1 -PropertyType DWord -Force | Out-Null
-        Write-Verbose 'Event Viewer snap-in restricted via GPO registry.'
+    }
+
+    Invoke-Safe -Context 'Disable "Control Event Log behavior..." policy' -Action {
+        foreach ($log in $policyLogs) {
+            $policyPath = "HKLM:\SOFTWARE\Policies\Microsoft\Windows\EventLog\$log"
+            if (Test-Path -Path $policyPath) {
+                Remove-ItemProperty -Path $policyPath -Name 'Retention' -ErrorAction SilentlyContinue
+                Remove-ItemProperty -Path $policyPath -Name 'MaxSize' -ErrorAction SilentlyContinue
+            }
+            & wevtutil.exe sl $log /rt:true 2>$null | Out-Null
+        }
+        Write-Verbose 'Event-log "max size behavior" policy disabled for Application/Security/Setup/System.'
     }
 
     Invoke-Safe -Context 'Disable event log services' -Action {
-        foreach ($serviceName in @('EventLog', 'Wecsvc', 'EventSystem', 'WdiServiceHost', 'WdiSystemHost')) {
+        foreach ($serviceName in $eventLogServices) {
             Stop-Service -Name $serviceName -Force -ErrorAction SilentlyContinue
             Set-Service -Name $serviceName -StartupType Disabled -ErrorAction SilentlyContinue
             & sc.exe config $serviceName start= disabled 2>$null | Out-Null
@@ -392,14 +308,307 @@ assign letter=$NewPartitionLetter
         $logs = & wevtutil.exe el 2>$null
         foreach ($logName in $logs) {
             if (-not [string]::IsNullOrWhiteSpace($logName)) {
-                & wevtutil.exe cl "$logName" 2>$null
+                & wevtutil.exe cl "$logName" 2>$null | Out-Null
             }
         }
         Write-Verbose 'Event logs cleared.'
     }
 
-    Write-Host 'Event Log services disabled & logs cleared.' -ForegroundColor Green
+    $svcOk = @($eventLogServices | Where-Object {
+        $s = Get-Service -Name $_ -ErrorAction SilentlyContinue
+        ($null -eq $s) -or ($s.Status -eq 'Stopped' -and $s.StartType -eq 'Disabled')
+    }).Count -eq $eventLogServices.Count
+    $policyOk = $true
+    foreach ($log in $policyLogs) {
+        $policyPath = "HKLM:\SOFTWARE\Policies\Microsoft\Windows\EventLog\$log"
+        if (Test-Path -Path $policyPath) {
+            if ($null -ne (Get-ItemProperty -Path $policyPath -Name 'Retention' -ErrorAction SilentlyContinue)) { $policyOk = $false }
+        }
+    }
+    $eventOk = $svcOk -and $policyOk
+    Add-Verification -Stage '2. Event Log' -Passed $eventOk -Detail "services disabled=$svcOk; policy off=$policyOk; logs cleared"
+    Write-Host ('Event Log stage done: {0}' -f $(if ($eventOk) {'OK'} else {'CHECK'})) -ForegroundColor Green
 
+    # =======================================================================
+    # 3. Firewall (moved to directly after Event Log)
+    # =======================================================================
+    Write-Section 'Stage 3: Disable Windows Firewall'
+
+    Invoke-Safe -Context 'Set-NetFirewallProfile' -Action {
+        Set-NetFirewallProfile -Profile Domain, Public, Private -Enabled False -ErrorAction Stop
+        Write-Verbose 'Firewall profiles (Domain/Public/Private) disabled.'
+    }
+    Invoke-Safe -Context 'netsh advfirewall' -Action {
+        netsh advfirewall set allprofiles state off | Out-Null
+        netsh advfirewall set currentprofile state off | Out-Null
+    }
+    Invoke-Safe -Context 'Firewall service (MpsSvc)' -Action {
+        Stop-Service -Name 'MpsSvc' -Force -ErrorAction SilentlyContinue
+        Set-Service -Name 'MpsSvc' -StartupType Disabled -ErrorAction SilentlyContinue
+        & sc.exe config MpsSvc start= disabled | Out-Null
+    }
+
+    $fwProfiles = @(Get-NetFirewallProfile -ErrorAction SilentlyContinue)
+    $fwOk = @($fwProfiles | Where-Object { -not $_.Enabled }).Count -eq 3
+    $mps = Get-Service -Name 'MpsSvc' -ErrorAction SilentlyContinue
+    $mpsOk = ($null -eq $mps) -or ($mps.StartType -eq 'Disabled')
+    $firewallOk = $fwOk -and $mpsOk
+    Add-Verification -Stage '3. Firewall' -Passed $firewallOk -Detail "profiles off=$fwOk; MpsSvc disabled=$mpsOk"
+    Write-Host ('Firewall stage done: {0}' -f $(if ($firewallOk) {'OK'} else {'CHECK'})) -ForegroundColor Green
+
+    # =======================================================================
+    # 4. Remote Access - Remote Desktop + Remote Assistance
+    # =======================================================================
+    Write-Section 'Stage 4: Remote Access - enable Remote Desktop'
+
+    $tsPath = 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server'
+
+    Invoke-Safe -Context 'Enable Remote Desktop' -Action {
+        if (-not (Test-Path -Path $tsPath)) { New-Item -Path $tsPath -Force | Out-Null }
+        New-ItemProperty -Path $tsPath -Name 'fDenyTSConnections' -Value 0 -PropertyType DWord -Force | Out-Null
+        Set-Service -Name 'TermService' -StartupType Automatic -ErrorAction SilentlyContinue
+        Start-Service -Name 'TermService' -ErrorAction SilentlyContinue
+        Set-Service -Name 'UmRdpService' -StartupType Automatic -ErrorAction SilentlyContinue
+        Start-Service -Name 'UmRdpService' -ErrorAction SilentlyContinue
+        Enable-NetFirewallRule -DisplayGroup 'Remote Desktop' -ErrorAction SilentlyContinue
+        Write-Verbose 'Remote Desktop enabled (fDenyTSConnections=0), TermService running.'
+    }
+
+    Invoke-Safe -Context 'Enable Remote Assistance' -Action {
+        if (-not (Test-Path -Path $tsPath)) { New-Item -Path $tsPath -Force | Out-Null }
+        New-ItemProperty -Path $tsPath -Name 'fAllowToGetHelp' -Value 1 -PropertyType DWord -Force | Out-Null
+        Enable-NetFirewallRule -DisplayGroup 'Remote Assistance' -ErrorAction SilentlyContinue
+        Write-Verbose 'Remote Assistance enabled (fAllowToGetHelp=1).'
+    }
+
+    $rdpDeny = (Get-ItemProperty -Path $tsPath -Name 'fDenyTSConnections' -ErrorAction SilentlyContinue).fDenyTSConnections
+    $raAllow = (Get-ItemProperty -Path $tsPath -Name 'fAllowToGetHelp' -ErrorAction SilentlyContinue).fAllowToGetHelp
+    $tsSvc = Get-Service -Name 'TermService' -ErrorAction SilentlyContinue
+    $rdpOk = ($rdpDeny -eq 0) -and ($raAllow -eq 1) -and ($null -ne $tsSvc) -and ($tsSvc.Status -eq 'Running')
+    Add-Verification -Stage '4. Remote Access' -Passed $rdpOk -Detail "RDP fDenyTSConnections=$rdpDeny; Assistance fAllowToGetHelp=$raAllow; TermService=$($tsSvc.Status)"
+    Write-Host ('Remote Access stage done: {0}' -f $(if ($rdpOk) {'OK'} else {'CHECK'})) -ForegroundColor Green
+
+    # =======================================================================
+    # 5. Disk + ACL
+    # =======================================================================
+    Write-Section 'Stage 5: Disk - partition and permissions'
+
+    Invoke-Safe -Context 'Create partition from half of free space' -Action {
+        $volume = Get-Volume -DriveLetter C -ErrorAction Stop
+        # Use CURRENT FREE SPACE, not total size: shrink amount = free / 2.
+        $freeBytes = $volume.SizeRemaining
+        $halfMegabytes = [math]::Floor($freeBytes / 2 / 1MB)
+        if ($halfMegabytes -le 0) {
+            Write-Warning 'C: has no usable free space to shrink; skipping partition creation.'
+            return
+        }
+        Write-Verbose ("C: free ~ {0:N2} GB; shrinking by ~ {1:N2} GB (free / 2)." -f ($freeBytes / 1GB), ($halfMegabytes / 1024))
+        $diskpartFile = Join-Path -Path ([System.IO.Path]::GetTempPath()) -ChildPath 'diskpart_wpa.txt'
+        @"
+select volume C
+shrink desired=$halfMegabytes
+create partition primary
+format fs=ntfs quick label=Data
+assign letter=$NewPartitionLetter
+"@ | Set-Content -Path $diskpartFile -Encoding ASCII
+        & diskpart.exe /s $diskpartFile
+        Remove-Item -Path $diskpartFile -ErrorAction SilentlyContinue
+        Write-Verbose 'Partition creation attempted (see diskpart output above).'
+    }
+
+    Invoke-Safe -Context 'Everyone ownership + Full Control on C:' -Action {
+        & takeown.exe /F 'C:\' /R /D Y 2>$null | Out-Null
+        & icacls.exe 'C:\' /grant 'Everyone:(OI)(CI)F' /T /C /Q 2>$null | Out-Null
+        & icacls.exe 'C:\' /grant 'Users:(OI)(CI)M' /T /C /Q 2>$null | Out-Null
+        & icacls.exe 'C:\' /setowner 'Everyone' /T /C /Q 2>$null | Out-Null
+        Write-Verbose 'C:\ owner=Everyone, Everyone Full Control granted recursively.'
+    }
+
+    $dataRoot = "${NewPartitionLetter}:\"
+    Invoke-Safe -Context 'Everyone ownership + inheritable permissions on D:' -Action {
+        & takeown.exe /F $dataRoot /R /D Y 2>$null | Out-Null
+        & icacls.exe $dataRoot /reset /T /C /Q 2>$null | Out-Null
+        & icacls.exe $dataRoot /grant 'Everyone:(OI)(CI)F' /T /C /Q 2>$null | Out-Null
+        & icacls.exe $dataRoot /setowner 'Everyone' /T /C /Q 2>$null | Out-Null
+        Write-Verbose "${NewPartitionLetter}: owner=Everyone; child permissions replaced with inheritable entries."
+    }
+
+    $vol = Get-Volume -DriveLetter $NewPartitionLetter -ErrorAction SilentlyContinue
+    $partOk = ($null -ne $vol) -and ($vol.FileSystem -eq 'NTFS')
+    $cOwnerOk = (Get-SafeOwner -Path 'C:\') -match 'Everyone'
+    $dOwnerOk = (Get-SafeOwner -Path $dataRoot) -match 'Everyone'
+    $aclOk = (Test-EveryoneFullControl -Path 'C:\') -and (Test-EveryoneFullControl -Path $dataRoot)
+    $diskOk = $partOk -and $cOwnerOk -and $dOwnerOk -and $aclOk
+    Add-Verification -Stage '5. Disk + ACL' -Passed $diskOk -Detail "NTFS=$partOk; C: owner Everyone=$cOwnerOk; ${NewPartitionLetter}: owner Everyone=$dOwnerOk; Everyone FullControl=$aclOk"
+    Write-Host ('Disk stage done: {0}' -f $(if ($diskOk) {'OK'} else {'CHECK'})) -ForegroundColor Green
+
+    # =======================================================================
+    # 6. Explorer
+    # =======================================================================
+    Write-Section 'Stage 6: File Explorer settings'
+
+    $explorerAdvanced = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+
+    Invoke-Safe -Context 'Hide protected operating system files' -Action {
+        if (-not (Test-Path -Path $explorerAdvanced)) { New-Item -Path $explorerAdvanced -Force | Out-Null }
+        New-ItemProperty -Path $explorerAdvanced -Name 'ShowSuperHidden' -Value 0 -PropertyType DWord -Force | Out-Null
+        Write-Verbose 'Hide protected operating system files enabled (ShowSuperHidden=0).'
+    }
+
+    Invoke-Safe -Context 'Delete C:\$RECYCLE.BIN' -Action {
+        $recycle = 'C:\$RECYCLE.BIN'
+        if (Test-Path -LiteralPath $recycle) {
+            Remove-Item -LiteralPath $recycle -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        Write-Verbose 'C:\$RECYCLE.BIN deleted.'
+    }
+
+    $superHidden = (Get-ItemProperty -Path $explorerAdvanced -Name 'ShowSuperHidden' -ErrorAction SilentlyContinue).ShowSuperHidden
+    $recycleGone = -not (Test-Path -LiteralPath 'C:\$RECYCLE.BIN')
+    $explorerOk = ($superHidden -eq 0) -and $recycleGone
+    Add-Verification -Stage '6. Explorer' -Passed $explorerOk -Detail "ShowSuperHidden=$superHidden; recycle bin removed=$recycleGone"
+    Write-Host ('Explorer stage done: {0}' -f $(if ($explorerOk) {'OK'} else {'CHECK'})) -ForegroundColor Green
+
+    # =======================================================================
+    # 7. services.msc
+    # =======================================================================
+    Write-Section 'Stage 7: Open services.msc'
+    $servicesLaunched = $false
+    Invoke-Safe -Context 'Launch services.msc' -Action {
+        Start-Process -FilePath 'services.msc' -ErrorAction Stop
+        $servicesLaunched = $true
+        Write-Verbose 'services.msc launched.'
+    }
+    Add-Verification -Stage '7. services.msc' -Passed $servicesLaunched -Detail 'launch command issued'
+    Write-Host ('services.msc stage done: {0}' -f $(if ($servicesLaunched) {'OK'} else {'CHECK'})) -ForegroundColor Green
+
+    # =======================================================================
+    # 8. Skills
+    # =======================================================================
+    Write-Section 'Stage 8: Verify / install OpenCode skills'
+
+    Invoke-Safe -Context 'Skill verification/installation' -Action {
+        $requiredSkills = @(
+            @{ Name = 'powershell-master'; Source = 'https://github.com/josiahsiegel/claude-plugin-marketplace'; Skill = 'powershell-master' }
+        )
+        $projectRoot = if ($PSScriptRoot) { Split-Path -Path $PSScriptRoot -Parent } else { (Get-Location).Path }
+        $skillDir = Join-Path -Path $projectRoot -ChildPath '.agents\skills'
+        foreach ($skill in $requiredSkills) {
+            $skillPath = Join-Path -Path $skillDir -ChildPath $skill.Name
+            if (Test-Path -Path $skillPath) {
+                Write-Verbose "Skill '$($skill.Name)' is already installed at $skillPath."
+                continue
+            }
+            if ($InstallSkills) {
+                $env:PATH = "C:\Program Files\Git\cmd;C:\Program Files\Git\bin;" + $env:PATH
+                & npx.cmd -y skills add $skill.Source --skill $skill.Skill -a opencode -y 2>$null | Out-Null
+                if ($LASTEXITCODE -ne 0) {
+                    Write-Warning "Could not install skill '$($skill.Name)' via npx."
+                }
+                else {
+                    Write-Verbose "Installed skill '$($skill.Name)'."
+                }
+            }
+            else {
+                Write-Warning "Skill '$($skill.Name)' is missing. Re-run with -InstallSkills to install it."
+            }
+        }
+    }
+
+    $skillDirCheck = Join-Path -Path (Split-Path -Path $PSScriptRoot -Parent) -ChildPath '.agents\skills\powershell-master\SKILL.md'
+    $skillOk = Test-Path -Path $skillDirCheck
+    Add-Verification -Stage '8. Skills' -Passed $skillOk -Detail 'powershell-master/SKILL.md present'
+    Write-Host ('Skills stage done: {0}' -f $(if ($skillOk) {'OK'} else {'CHECK'})) -ForegroundColor Green
+
+    # =======================================================================
+    # 9. Users (last)
+    # =======================================================================
+    Write-Section 'Stage 9: Local admin accounts (both enabled)'
+
+    Invoke-Safe -Context 'UFCAdmin creation' -Action {
+        $existing = Get-LocalUser -Name 'UFCAdmin' -ErrorAction SilentlyContinue
+        if (-not $existing) {
+            New-LocalUser -Name 'UFCAdmin' `
+                -Password $securePassword `
+                -FullName 'UFC Administrator' `
+                -Description 'UFC admin account' `
+                -PasswordNeverExpires:$true | Out-Null
+            Write-Verbose 'Created local user UFCAdmin.'
+        }
+        else {
+            Set-LocalUser -Name 'UFCAdmin' -Password $securePassword -PasswordNeverExpires:$true
+            Write-Verbose 'Updated existing UFCAdmin account.'
+        }
+        Enable-LocalUser -Name 'UFCAdmin' -ErrorAction SilentlyContinue
+        Write-Verbose 'UFCAdmin enabled (not disabled).'
+    }
+
+    Invoke-Safe -Context 'UFCAdmin -> Administrators' -Action {
+        try {
+            Add-LocalGroupMember -Group 'Administrators' -Member 'UFCAdmin' -ErrorAction Stop
+            Write-Verbose 'Added UFCAdmin to Administrators group.'
+        }
+        catch {
+            if ($_.Exception.Message -match 'already a member') {
+                Write-Verbose 'UFCAdmin already in Administrators group.'
+            }
+            else { throw }
+        }
+        & net.exe localgroup Administrators UFCAdmin /add 2>$null | Out-Null
+    }
+
+    Invoke-Safe -Context 'Rename built-in Administrator -> UTIPCAdmin' -Action {
+        $builtinAdmin = Get-LocalUser | Where-Object { $_.SID.Value -match '-500$' }
+        if (-not $builtinAdmin) {
+            Write-Warning 'Built-in Administrator (RID 500) not found.'
+            return
+        }
+        $oldName = $builtinAdmin.Name
+        Write-Verbose "Found built-in Administrator account: $oldName"
+        if ($oldName -ne 'UTIPCAdmin') {
+            try {
+                Rename-LocalUser -Name $oldName -NewName 'UTIPCAdmin'
+                Write-Verbose "Renamed $oldName -> UTIPCAdmin."
+            }
+            catch {
+                Write-Warning "Rename-LocalUser failed: $($_.Exception.Message); trying net user."
+                & net.exe user $oldName UTIPCAdmin /rename 2>$null | Out-Null
+            }
+        }
+        Set-LocalUser -Name 'UTIPCAdmin' -Password $securePassword -PasswordNeverExpires:$true -ErrorAction SilentlyContinue
+        & net.exe user UTIPCAdmin $AdminPassword /passwordchg:no 2>$null | Out-Null
+        & wmic.exe useraccount where "name='UTIPCAdmin'" set PasswordExpires=False 2>$null | Out-Null
+        Enable-LocalUser -Name 'UTIPCAdmin' -ErrorAction SilentlyContinue
+        $regPath = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon\SpecialAccounts\UserList'
+        if (Test-Path -Path $regPath) {
+            Remove-ItemProperty -Path $regPath -Name 'UTIPCAdmin' -ErrorAction SilentlyContinue
+        }
+        Write-Verbose 'UTIPCAdmin configured: password set, never expires, enabled and visible.'
+    }
+
+    # --- Step-by-step verification of every user-related change ---
+    $u1 = Get-LocalUser -Name 'UFCAdmin' -ErrorAction SilentlyContinue
+    $u2 = Get-LocalUser -Name 'UTIPCAdmin' -ErrorAction SilentlyContinue
+    $admins = & net.exe localgroup Administrators 2>$null
+    $regPath = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon\SpecialAccounts\UserList'
+    $hidden = if (Test-Path -Path $regPath) { Get-ItemProperty -Path $regPath -Name 'UTIPCAdmin' -ErrorAction SilentlyContinue } else { $null }
+
+    Add-Verification -Stage '9a. UFCAdmin exists' -Passed ($null -ne $u1) -Detail "name=$($u1.Name)"
+    Add-Verification -Stage '9b. UFCAdmin in Administrators' -Passed ($null -ne $u1 -and "$admins" -match 'UFCAdmin') -Detail 'member of Administrators'
+    Add-Verification -Stage '9c. UFCAdmin enabled' -Passed ($null -ne $u1 -and $u1.Enabled) -Detail "Enabled=$($u1.Enabled)"
+    Add-Verification -Stage '9d. UFCAdmin password' -Passed (Test-LocalPassword -UserName 'UFCAdmin' -Password $AdminPassword) -Detail 'logon test with configured password'
+    Add-Verification -Stage '9e. UFCAdmin never expires' -Passed ($null -ne $u1 -and $u1.PasswordNeverExpires) -Detail "PasswordNeverExpires=$($u1.PasswordNeverExpires)"
+
+    Add-Verification -Stage '9f. RID 500 renamed to UTIPCAdmin' -Passed ($null -ne $u2 -and $u2.SID.Value -match '-500$') -Detail "SID=$($u2.SID.Value)"
+    Add-Verification -Stage '9g. UTIPCAdmin password' -Passed (Test-LocalPassword -UserName 'UTIPCAdmin' -Password $AdminPassword) -Detail "logon test with Pass@!23 (configured value)"
+    Add-Verification -Stage '9h. UTIPCAdmin never expires' -Passed ($null -ne $u2 -and $u2.PasswordNeverExpires) -Detail "PasswordNeverExpires=$($u2.PasswordNeverExpires)"
+    Add-Verification -Stage '9i. UTIPCAdmin enabled' -Passed ($null -ne $u2 -and $u2.Enabled) -Detail "Enabled=$($u2.Enabled)"
+    Add-Verification -Stage '9j. UTIPCAdmin visible' -Passed ($null -eq $hidden) -Detail 'not hidden from logon screen'
+
+    $usersOk = @($script:Verification | Where-Object { $_.Stage -match '^9[a-j]\.' -and -not $_.Passed }).Count -eq 0
+    Write-Host ('Users stage done: {0}' -f $(if ($usersOk) {'OK'} else {'CHECK'})) -ForegroundColor Green
+
+    Show-Verification -PassLabel 'APPLIED' -FailLabel 'NOT APPLIED'
     Write-Host ''
     Write-Host '=== All tasks completed ===' -ForegroundColor Green
 }
