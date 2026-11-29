@@ -13,8 +13,9 @@
                          Each sub-step is verified individually.
       2. Skills        - no-op (skill is left installed); verified.
       3. services.msc   - no-op; verified.
-      4. Explorer      - restore "Hide protected operating system files" and
-                         recreate C:\$RECYCLE.BIN.
+      4. Explorer      - hide hidden items and protected OS files
+                         (Hidden=2, ShowSuperHidden=0) and recreate
+                         C:\$RECYCLE.BIN.
       5. Disk + ACL    - remove Everyone grants on C: and D:, restore C: owner
                          to TrustedInstaller, then delete the D: partition.
       6. Remote Access - disable Remote Desktop and Remote Assistance.
@@ -188,7 +189,7 @@ try {
         '1.  Users         - remove UFCAdmin; rename UTIPCAdmin -> Administrator; enable + unhide'
         '2.  Skills        - no-op (left installed); verified'
         '3.  services.msc   - no-op; verified'
-        '4.  Explorer      - restore ShowSuperHidden and recreate C:\$RECYCLE.BIN'
+        '4.  Explorer      - hide hidden items + protected OS files, recreate C:\$RECYCLE.BIN'
         '5.  Disk          - remove Everyone grants/ownership, restore C: owner, delete D:'
         '6.  Remote Access - disable Remote Desktop + Remote Assistance'
         '7.  Firewall      - re-enable all profiles and MpsSvc'
@@ -273,11 +274,15 @@ try {
 
     $explorerAdvanced = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
 
-    Invoke-Safe -Context 'Restore ShowSuperHidden' -Action {
-        if (Test-Path -Path $explorerAdvanced) {
-            New-ItemProperty -Path $explorerAdvanced -Name 'ShowSuperHidden' -Value 1 -PropertyType DWord -Force | Out-Null
+    Invoke-Safe -Context 'Hide hidden and protected OS items' -Action {
+        if (-not (Test-Path -Path $explorerAdvanced)) {
+            New-Item -Path $explorerAdvanced -Force | Out-Null
         }
-        Write-Verbose 'ShowSuperHidden restored to 1.'
+        # Hidden=2      -> "Show hidden files, folders, and drives" OFF
+        # ShowSuperHidden=0 -> "Hide protected operating system files" ON
+        New-ItemProperty -Path $explorerAdvanced -Name 'Hidden' -Value 2 -PropertyType DWord -Force | Out-Null
+        New-ItemProperty -Path $explorerAdvanced -Name 'ShowSuperHidden' -Value 0 -PropertyType DWord -Force | Out-Null
+        Write-Verbose 'Hidden items and protected OS files are NOT shown (Hidden=2, ShowSuperHidden=0).'
     }
 
     Invoke-Safe -Context 'Recreate C:\$RECYCLE.BIN' -Action {
@@ -289,10 +294,11 @@ try {
         Write-Verbose 'C:\$RECYCLE.BIN recreated (contents cannot be recovered).'
     }
 
+    $showHidden = (Get-ItemProperty -Path $explorerAdvanced -Name 'Hidden' -ErrorAction SilentlyContinue).Hidden
     $superHidden = (Get-ItemProperty -Path $explorerAdvanced -Name 'ShowSuperHidden' -ErrorAction SilentlyContinue).ShowSuperHidden
     $recycleBack = Test-Path -LiteralPath 'C:\$RECYCLE.BIN'
-    $explorerOk = ($superHidden -eq 1) -and $recycleBack
-    Add-Verification -Stage '4. Explorer' -Passed $explorerOk -Detail "ShowSuperHidden=$superHidden; recycle bin folder present=$recycleBack"
+    $explorerOk = ($showHidden -eq 2) -and ($superHidden -eq 0) -and $recycleBack
+    Add-Verification -Stage '4. Explorer' -Passed $explorerOk -Detail "Hidden=$showHidden (hidden items off); ShowSuperHidden=$superHidden (protected files hidden); recycle bin folder present=$recycleBack"
     Write-Host ('Explorer revert done: {0}' -f $(if ($explorerOk) {'OK'} else {'CHECK'})) -ForegroundColor Green
 
     # =======================================================================

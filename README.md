@@ -1,13 +1,12 @@
 # winpowershell-auto
 
 Windows PowerShell automation scripts for system setup, with a full revert
-script, built-in verification, and a read-only dry-run inspector.
+script and built-in verification.
 
 > ⚠️ **Warning:** `applychanges.ps1` is highly destructive. It disables the
 > firewall and event logging, grants Everyone ownership/full control on `C:`
 > and `D:`, shrinks the system volume, deletes the recycle bin, and creates
 > enabled admin accounts with a hardcoded password. Test in a VM first.
-> Always run `.\dryrun.ps1` before applying.
 
 ## Files
 
@@ -15,25 +14,12 @@ script, built-in verification, and a read-only dry-run inspector.
 |------|---------|
 | `applychanges.ps1` | Applies all setup tasks in a fixed 9-stage order (v2.1.0). |
 | `revertallchanges.ps1` | Reverses every task applied by `applychanges.ps1` (v2.1.0). |
-| `dryrun.ps1` | **Read-only** flow inspector. Walks all 9 stages, reports current state and what would change. Makes no changes. |
+| `verify-d.ps1` | Read-only check of the D:\ "replace child permissions with inheritable entries" state. |
+| `install-apps.ps1` | Optional installer that **asks yes/no** before installing Chrome, Adobe Reader, Zoom and TeamViewer. Never run by the other scripts. |
 | `skills.md` | Documents the `powershell-master` skill, install/verify commands and references. |
 | `README.md` | This documentation. |
 
 ## Usage
-
-### Dry run (safe — do this first)
-
-Works on Windows PowerShell 5.1+ and PowerShell 7+; no elevation required:
-
-```powershell
-.\dryrun.ps1
-```
-
-It prints the planned action and the current state for every stage, then a
-summary with `WOULD CHANGE`, `ALREADY SET`, `CANNOT CHECK` and `INFO` statuses.
-It does **not** call `applychanges.ps1` and does not modify the system. The
-password logon tests (`9d`/`9g`) are skipped here because they are live logon
-attempts; they only run during an actual apply.
 
 ### Apply changes
 
@@ -96,7 +82,7 @@ the verifier then reports that stage as `NOT APPLIED`.
 | 1 | Users | Remove `UFCAdmin`; rename `UTIPCAdmin` (RID 500) back to `Administrator`; enable, un-hide, reset password expiry. |
 | 2 | Skills | No-op — skill is intentionally left installed; verified. |
 | 3 | services.msc | No-op; verified. |
-| 4 | Explorer | Restore `ShowSuperHidden=1`; recreate `C:\$RECYCLE.BIN` (contents cannot be recovered). |
+| 4 | Explorer | Hide hidden items and protected OS files (`Hidden=2`, `ShowSuperHidden=0`); recreate `C:\$RECYCLE.BIN` (contents cannot be recovered). |
 | 5 | Disk/ACL | Remove Everyone/Users grants on `C:\` (root only, fast); restore `C:\` owner to TrustedInstaller (SID `S-1-5-80-...`, fallback SYSTEM); delete the data partition, then **extend `C:` into the freed unallocated space** (`Resize-Partition` to the supported maximum) so no space is left unallocated. |
 | 6 | Remote Access | Disable Remote Desktop (`fDenyTSConnections=1`) and Remote Assistance (`fAllowToGetHelp=0`); disable both rule groups; restore service startup to Manual (services are left running to avoid dropping an active RDP session). |
 | 7 | Firewall | Re-enable all profiles and `MpsSvc` (Automatic + Running). |
@@ -127,26 +113,6 @@ The **account stage is verified step by step**:
   object must have **zero explicit ACEs** (all inherited). Apply enforces this
   with `icacls D:\ /reset /T`.
 
-## Dry-run findings (last run)
-
-`dryrun.ps1` reported **7 stages WOULD CHANGE, 1 ALREADY SET, 0 CANNOT CHECK**:
-
-| Stage | Status | Current state |
-|-------|--------|---------------|
-| 1. WiFi | WOULD CHANGE | `UTI-Board` profile not present |
-| 2. Event Log | WOULD CHANGE | EventLog/EventSystem/WdiSystemHost running; policy values already off |
-| 3. Firewall | WOULD CHANGE | All profiles enabled; MpsSvc Running/Automatic |
-| 4. Remote Access | WOULD CHANGE | `fDenyTSConnections=1`, RDP off; services Manual |
-| 5. Disk | WOULD CHANGE | C: free 208.48 GB → shrink ~104.24 GB; D: absent; C: owner already Everyone but no Everyone FullControl ACE |
-| 6. Explorer | WOULD CHANGE | `ShowSuperHidden=1`; recycle bin exists |
-| 7. services.msc | INFO | mmc.exe already running |
-| 8. Skills | ALREADY SET | `powershell-master/SKILL.md` present |
-| 9. Users | WOULD CHANGE | UFCAdmin absent; RID 500 still `Administrator` and disabled |
-
-Notable: `C:\` is already owned by `Everyone` but lacks a Full Control ACE —
-a partial state that apply would complete. The built-in `Administrator` is
-currently disabled; apply would rename and enable it as `UTIPCAdmin`.
-
 ## Parameters
 
 ### applychanges.ps1
@@ -165,10 +131,6 @@ currently disabled; apply would rename and enable it as `UTIPCAdmin`.
 |-----------|---------|-------------|
 | `-NewPartitionLetter` | `D` | Drive letter of the partition to delete. |
 | `-WifiSsid` | `UTI-Board` | SSID of the WiFi profile to remove. |
-
-### dryrun.ps1
-
-No parameters. Read-only.
 
 ## Skills
 
@@ -191,7 +153,6 @@ is intentionally left installed by the revert script.
 ## Notes
 
 - Apply/revert require Windows, PowerShell 7+, and an elevated session.
-  `dryrun.ps1` only needs Windows PowerShell 5.1+.
 - Transcripts: `%TEMP%\winpowershell-auto-transcript.txt` and
   `%TEMP%\winpowershell-auto-revert-transcript.txt`.
 - Passwords are hardcoded in the script — change them before using this on a
@@ -199,5 +160,5 @@ is intentionally left installed by the revert script.
 - Irreversible actions: deleted recycle-bin contents and cleared event logs
   cannot be restored by the revert script. Windows Update / SFC may also
   restore protected system files and settings.
-- Local Git history: changes are committed locally on `main`; nothing has been
-  pushed to `origin`.
+- Local Git history: changes are committed on `main` and pushed to `origin`
+  when requested.
