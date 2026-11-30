@@ -184,6 +184,13 @@ $eventLogServices = @('EventLog', 'Wecsvc', 'EventSystem', 'WdiServiceHost', 'Wd
 $policyLogs = @('Application', 'Security', 'Setup', 'System')
 
 try {
+    Write-Host ''
+    Write-Host '============================================================' -ForegroundColor Yellow
+    Write-Host '  Created by NOOBGLITCH (JIDNYESH PATIL)' -ForegroundColor Yellow
+    Write-Host '  https://github.com/NOOBGLITCH' -ForegroundColor Yellow
+    Write-Host '============================================================' -ForegroundColor Yellow
+    Write-Host ''
+
     Write-Section 'Revert stage plan (execution order)'
     @(
         '1.  Users         - remove UFCAdmin; rename UTIPCAdmin -> Administrator; enable + unhide'
@@ -495,6 +502,12 @@ delete partition override
     Show-Verification -PassLabel 'REVERTED' -FailLabel 'NOT REVERTED'
     Write-Host ''
     Write-Host '=== All changes reverted ===' -ForegroundColor Green
+    Write-Host ''
+    Write-Host '============================================================' -ForegroundColor Yellow
+    Write-Host '  Created by NOOBGLITCH (JIDNYESH PATIL)' -ForegroundColor Yellow
+    Write-Host '  https://github.com/NOOBGLITCH' -ForegroundColor Yellow
+    Write-Host '============================================================' -ForegroundColor Yellow
+    Write-Host ''
 }
 finally {
     try { Stop-Transcript -ErrorAction SilentlyContinue | Out-Null } catch { }

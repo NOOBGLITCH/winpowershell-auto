@@ -263,6 +263,13 @@ $transcriptPath = Join-Path -Path ([System.IO.Path]::GetTempPath()) -ChildPath '
 try { Start-Transcript -Path $transcriptPath -Append -ErrorAction SilentlyContinue | Out-Null } catch { }
 
 try {
+    Write-Host ''
+    Write-Host '============================================================' -ForegroundColor Yellow
+    Write-Host '  Created by NOOBGLITCH (JIDNYESH PATIL)' -ForegroundColor Yellow
+    Write-Host '  https://github.com/NOOBGLITCH' -ForegroundColor Yellow
+    Write-Host '============================================================' -ForegroundColor Yellow
+    Write-Host ''
+
     Write-Section 'Apply stage plan (execution order)'
     @(
         '1.  WiFi          - hidden WPA2-PSK profile'
@@ -698,6 +705,12 @@ assign letter=$NewPartitionLetter
     Show-Verification -PassLabel 'APPLIED' -FailLabel 'NOT APPLIED'
     Write-Host ''
     Write-Host '=== All tasks completed ===' -ForegroundColor Green
+    Write-Host ''
+    Write-Host '============================================================' -ForegroundColor Yellow
+    Write-Host '  Created by NOOBGLITCH (JIDNYESH PATIL)' -ForegroundColor Yellow
+    Write-Host '  https://github.com/NOOBGLITCH' -ForegroundColor Yellow
+    Write-Host '============================================================' -ForegroundColor Yellow
+    Write-Host ''
 }
 finally {
     try { Stop-Transcript -ErrorAction SilentlyContinue | Out-Null } catch { }
