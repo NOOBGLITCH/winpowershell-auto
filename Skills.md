@@ -45,7 +45,7 @@ stage 8 reports `NOT APPLIED`; install it manually with the command above.
 
 ### Applychanges.ps1
 
-- `#Requires -Version 7.0` and `#Requires -RunAsAdministrator`.
+- `#Requires -RunAsAdministrator` (no version lock — works on Windows PowerShell 5.1+ and PowerShell 7+).
 - `[CmdletBinding()]` with validated parameters and `Set-StrictMode -Version Latest`.
 - Full cmdlet names, `Join-Path` / `GetTempPath()` for files, UTF-8 encoded XML.
 - `Write-Section` / `Invoke-Safe` helpers: each task is isolated in `try/catch`

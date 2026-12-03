@@ -1,4 +1,3 @@
-#Requires -Version 7.0
 #Requires -RunAsAdministrator
 
 <#
@@ -49,7 +48,7 @@
 .NOTES
     Author  : NOOBGLITCH
     Version : 2.1.0
-    Requires: Windows, PowerShell 7+, elevated session.
+    Requires: Windows, Windows PowerShell 5.1+ or PowerShell 7+, elevated session.
 #>
 
 [CmdletBinding()]
@@ -99,7 +98,7 @@ function Invoke-Safe {
     }
 }
 
-$script:Verification = [System.Collections.Generic.List[object]]::new()
+$script:Verification = New-Object 'System.Collections.Generic.List[object]'
 
 function Add-Verification {
     param(
@@ -252,7 +251,7 @@ function Test-PasswordNeverExpires {
     return ($null -eq $User.PasswordExpires)
 }
 
-if (-not $IsWindows) {
+if ($PSVersionTable.PSVersion.Major -ge 6 -and -not $IsWindows) {
     Write-Error 'This script targets Windows only.'
     exit 1
 }
@@ -526,7 +525,7 @@ assign letter=$NewPartitionLetter
         # ("would create an un-usable ACL"); set the root owner via .NET.
         try {
             $acl = Get-Acl -LiteralPath $dataRoot -ErrorAction Stop
-            $acl.SetOwner([System.Security.Principal.SecurityIdentifier]::new('S-1-1-0'))
+            $acl.SetOwner((New-Object System.Security.Principal.SecurityIdentifier('S-1-1-0')))
             Set-Acl -LiteralPath $dataRoot -AclObject $acl -ErrorAction Stop
         }
         catch {

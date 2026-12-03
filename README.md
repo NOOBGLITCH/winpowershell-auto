@@ -23,7 +23,7 @@ script and built-in verification.
 
 ### Apply changes
 
-Run from an elevated PowerShell 7+ session:
+Run from an elevated Windows PowerShell 5.1+ or PowerShell 7+ session:
 
 ```powershell
 .\Applychanges.ps1
@@ -152,7 +152,7 @@ is intentionally left installed by the revert script.
 
 ## Notes
 
-- Apply/revert require Windows, PowerShell 7+, and an elevated session.
+- Apply/revert require Windows, Windows PowerShell 5.1+ or PowerShell 7+, and an elevated session.
 - Transcripts: `%TEMP%\winpowershell-auto-transcript.txt` and
   `%TEMP%\winpowershell-auto-revert-transcript.txt`.
 - Passwords are hardcoded in the script — change them before using this on a

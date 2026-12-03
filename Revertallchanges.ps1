@@ -1,4 +1,3 @@
-#Requires -Version 7.0
 #Requires -RunAsAdministrator
 
 <#
@@ -36,7 +35,7 @@
 .NOTES
     Author  : NOOBGLITCH
     Version : 2.1.0
-    Requires: Windows, PowerShell 7+, elevated session.
+    Requires: Windows, Windows PowerShell 5.1+ or PowerShell 7+, elevated session.
     WARNING : Deleted recycle-bin contents and cleared event logs cannot be restored.
 #>
 
@@ -73,7 +72,7 @@ function Invoke-Safe {
     }
 }
 
-$script:Verification = [System.Collections.Generic.List[object]]::new()
+$script:Verification = New-Object 'System.Collections.Generic.List[object]'
 
 function Add-Verification {
     param(
@@ -171,7 +170,7 @@ function Test-PasswordNeverExpires {
     return ($null -eq $User.PasswordExpires)
 }
 
-if (-not $IsWindows) {
+if ($PSVersionTable.PSVersion.Major -ge 6 -and -not $IsWindows) {
     Write-Error 'This script targets Windows only.'
     exit 1
 }
