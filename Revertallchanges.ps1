@@ -13,8 +13,7 @@
       4. Explorer      - hide hidden items and protected OS files
                          (Hidden=2, ShowSuperHidden=0) and recreate
                          C:\$RECYCLE.BIN.
-      5. Disk + ACL    - remove Everyone grants on C:, restore C: owner
-                         to TrustedInstaller. NO partition is deleted or resized.
+      5. Disk          - SKIPPED (no disk/ACL/ownership operations).
       6. Remote Access - disable Remote Desktop and Remote Assistance.
       7. Firewall      - re-enable all profiles and MpsSvc.
       8. Event Log     - re-enable services, remove MMC restriction and policy,
@@ -107,20 +106,6 @@ function Show-Verification {
     else {
         Write-Host ("  {0} stage(s) need attention (see warnings above)." -f $failed) -ForegroundColor Yellow
     }
-}
-
-function Get-SafeOwner {
-    param([Parameter(Mandatory)][string]$Path)
-    try { return (Get-Acl -Path $Path -ErrorAction Stop).Owner } catch { return '' }
-}
-
-function Test-EveryoneGrant {
-    param([Parameter(Mandatory)][string]$Path)
-    try {
-        $acl = Get-Acl -Path $Path -ErrorAction Stop
-        return [bool](@($acl.Access | Where-Object { $_.IdentityReference.Value -match 'Everyone' }).Count -gt 0)
-    }
-    catch { return $false }
 }
 
 function Remove-LocalGpoEventLogEntries {
@@ -218,7 +203,7 @@ try {
         '2.  Skills        - no-op (left installed); verified'
         '3.  services.msc   - no-op; verified'
         '4.  Explorer      - hide hidden items + protected OS files, recreate C:\$RECYCLE.BIN'
-        '5.  Disk          - remove Everyone grants/ownership, restore C: owner (NO partition changes)'
+    '5.  Disk          - SKIPPED (no disk/ACL/ownership operations)'
         '6.  Remote Access - disable Remote Desktop + Remote Assistance'
         '7.  Firewall      - re-enable all profiles and MpsSvc'
         '8.  Event Log     - re-enable services, remove GPO restriction and policy'
@@ -330,31 +315,9 @@ try {
     Write-Host ('Explorer revert done: {0}' -f $(if ($explorerOk) {'OK'} else {'CHECK'})) -ForegroundColor Green
 
     # =======================================================================
-    # 5. Disk + ACL
-    # =======================================================================
-    Write-Section 'Revert stage 5: Restore permissions (no partition changes)'
-
-    # FAST: root-only ACL cleanup. Walking all of C:\ with icacls /T can take
-    # many minutes; the root is enough to undo the ownership/ACE change here.
-    Invoke-Safe -Context 'Remove Everyone grants on C: (root only)' -Action {
-        & icacls.exe 'C:\' /remove:g Everyone /C /Q 2>$null | Out-Null
-        & icacls.exe 'C:\' /remove:g Users /C /Q 2>$null | Out-Null
-        & icacls.exe 'C:\' /setowner $trustedInstallerSid /C /Q 2>$null | Out-Null
-        if ((Get-SafeOwner -Path 'C:\') -notmatch 'TrustedInstaller|S-1-5-80') {
-            & icacls.exe 'C:\' /setowner 'NT AUTHORITY\SYSTEM' /C /Q 2>$null | Out-Null
-        }
-        Write-Verbose 'C:\ root ACLs restored (non-recursive, fast).'
-    }
-
-    # Partition deletion / C: extension intentionally removed: too risky.
-    # Only ACL/ownership cleanup is performed; the D: volume is left intact.
-
-    $cOwner = Get-SafeOwner -Path 'C:\'
-    $ownerOk = $cOwner -match 'TrustedInstaller|S-1-5-80|SYSTEM'
-    $grantOk = -not (Test-EveryoneGrant -Path 'C:\')
-    $diskOk = $ownerOk -and $grantOk
-    Add-Verification -Stage '5. Disk + ACL' -Passed $diskOk -Detail "C: owner=$cOwner; Everyone removed=$grantOk; no partition changes made"
-    Write-Host ('Disk revert done: {0}' -f $(if ($diskOk) {'OK'} else {'CHECK'})) -ForegroundColor Green
+    # 5. Disk - DISABLED: no disk/ACL/ownership operations are performed.
+    Add-Verification -Stage '5. Disk + ACL' -Passed $true -Detail 'SKIPPED by design - no disk operations'
+    Write-Host ('Disk revert done: SKIPPED (no disk operations)' -ForegroundColor Green)
 
     # =======================================================================
     # 6. Remote Access

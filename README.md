@@ -4,8 +4,7 @@ Windows PowerShell automation scripts for system setup, with a full revert
 script and built-in verification.
 
 > ⚠️ **Warning:** `Applychanges.ps1` is highly destructive. It disables the
-> firewall and event logging, grants Everyone ownership/full control on `C:`
-> and any existing `D:`, deletes the recycle bin, and creates
+> firewall and event logging, deletes the recycle bin, and creates
 > enabled admin accounts with a hardcoded password. Test in a VM first.
 
 ## Files
@@ -14,7 +13,7 @@ script and built-in verification.
 |------|---------|
 | `Applychanges.ps1` | Applies all setup tasks in a fixed 9-stage order (v2.1.0). |
 | `Revertallchanges.ps1` | Reverses every task applied by `Applychanges.ps1` (v2.1.0). |
-| `Verify-d.ps1` | Read-only check of the D:\ "replace child permissions with inheritable entries" state. |
+| `Verify-d.ps1` | Standalone read-only checker for the D:\ inheritable-permissions state (not used by apply/revert). |
 | `Install-apps.ps1` | Optional installer that **asks yes/no**, then downloads the **official vendor .exe/MSI** files with `Invoke-WebRequest` and installs them **silently** (no winget). Never run by the other scripts. |
 | `Skills.md` | Documents the `powershell-master` skill, install/verify commands and references. |
 | `README.md` | This documentation. |
@@ -80,13 +79,13 @@ Printed at startup by `Applychanges.ps1`. Each stage is wrapped in
 | 2 | Event Log | Restrict Event Viewer MMC snap-in; set "Control Event Log behavior when the log file reaches its maximum size" to **Disabled** for Application/Security/Setup/System (`Retention` REG_SZ = `"0"` per `EventLog.admx`), both in the live registry **and in `C:\Windows\System32\GroupPolicy\Machine\Registry.pol`** — gpedit.msc reads the `.pol` file, so a registry-only write still shows "Not Configured"; stop + disable EventLog/Wecsvc/EventSystem/Wdi* services; clear all logs. |
 | 3 | Firewall | Disable Domain/Public/Private profiles and `MpsSvc` (service, `sc.exe`, plus registry `Start=4` fallback for protected-service builds) — deliberately placed directly after Event Log. |
 | 4 | Remote Access | Enable Remote Desktop (`fDenyTSConnections=0`, `TermService`/`UmRdpService` Automatic + started, RDP rule group) and Remote Assistance (`fAllowToGetHelp=1`, its rule group). |
-| 5 | Disk + ACL | Grant Everyone Full Control + ownership on `C:` (root only); if `D:` already exists, apply the same ACLs plus inheritable child permissions there. **No disk shrink, no partition is created or deleted.** |
+| 5 | Disk | **SKIPPED by design** - no disk, ACL, or ownership operations are performed. |
 | 6 | Explorer | Enable "Hide protected operating system files" (`ShowSuperHidden=0`); delete `C:\$RECYCLE.BIN`. |
 | 7 | services.msc | Open the Services console. |
 | 8 | Skills | **Verify only** that `powershell-master` is present. **No installation is ever attempted** — no `npx`, no `-InstallSkills` parameter. |
 | 9 | Users (last) | Create/update `UFCAdmin` and add to Administrators; rename built-in Administrator (RID 500) to `UTIPCAdmin`; set password `Pass@!23`, never expires. **Both accounts stay enabled and visible.** |
 
-Stage 5 leaves partitions untouched; it only changes ACLs/ownership.
+Stage 5 performs no disk operations at all (deprecated; kept only for stage numbering).
 the verifier then reports that stage as `NOT APPLIED`.
 
 ## Revert flow (execution order)
@@ -99,7 +98,7 @@ the verifier then reports that stage as `NOT APPLIED`.
 | 2 | Skills | No-op — skill is intentionally left installed; verified. |
 | 3 | services.msc | No-op; verified. |
 | 4 | Explorer | Hide hidden items and protected OS files (`Hidden=2`, `ShowSuperHidden=0`); recreate `C:\$RECYCLE.BIN` (contents cannot be recovered). |
-| 5 | Disk/ACL | Remove Everyone/Users grants on `C:\` (root only, fast); restore `C:\` owner to TrustedInstaller (SID `S-1-5-80-...`, fallback SYSTEM). **No partition is deleted and no volume is resized.** |
+| 5 | Disk | **SKIPPED by design** - no disk, ACL, or ownership operations are performed. |
 | 6 | Remote Access | Disable Remote Desktop (`fDenyTSConnections=1`) and Remote Assistance (`fAllowToGetHelp=0`); disable both rule groups; restore service startup to Manual (services are left running to avoid dropping an active RDP session). |
 | 7 | Firewall | Re-enable all profiles and `MpsSvc` (Automatic + Running). |
 | 8 | Event Log | Re-enable services (Automatic + Running); remove MMC restriction and policy values (live registry **and** `Registry.pol`, returning gpedit to "Not Configured"); restore retention defaults. |
@@ -123,7 +122,7 @@ The **account stage is verified step by step**:
   enabled → not hidden from the logon screen.
 - Revert (`1a`–`1e`): `UFCAdmin` removed → RID 500 renamed back to
   `Administrator` → enabled → visible → password expiry restored.
-- Stage 5 verifies C:\ owner/ACLs; if `D:` exists it also verifies the inheritable-child-permissions checkbox state (root ACE + zero explicit child ACEs).
+- Stage 5 always reports `APPLIED` with detail `SKIPPED by design - no disk operations`.
 
 ## Parameters
 
@@ -132,7 +131,7 @@ The **account stage is verified step by step**:
 | Parameter | Default | Description |
 |-----------|---------|-------------|
 | `-AdminPassword` | `Pass@!23` | Password for `UFCAdmin` and `UTIPCAdmin` (stored in plaintext in the script). |
-| `-NewPartitionLetter` | `D` | Drive letter of the data volume whose ACLs are optionally configured (if present). |
+| `-NewPartitionLetter` | `D` | Deprecated / unused (kept for compatibility). |
 | `-WifiSsid` | `UTI-Board` | SSID of the hidden WiFi network. |
 | `-WifiPassword` | `tuKy@b01r@#@#@!` | WPA2-PSK passphrase (stored in plaintext). |
 | `-ConnectWifi` | off | Connect to the WiFi network after adding its profile. |
@@ -158,7 +157,7 @@ supports `-Yes` to skip the prompt.
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| `-NewPartitionLetter` | `D` | Drive letter of the data volume (unused for partition deletion). |
+| `-NewPartitionLetter` | `D` | Deprecated / unused (kept for compatibility). |
 | `-WifiSsid` | `UTI-Board` | SSID of the WiFi profile to remove. |
 
 ## Skills

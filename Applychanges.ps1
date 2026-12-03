@@ -10,9 +10,7 @@
                          services, restrict Event Viewer, clear all logs.
       3.  Firewall      - disable all profiles and MpsSvc (right after Event Log).
       4.  Remote Access - enable Remote Desktop and Remote Assistance.
-      5.  Disk + ACL    - grant Everyone Full Control and transfer ownership
-                         to Everyone on C: (and on D: only if it already exists).
-                         NO partition is created or removed; no disk shrink.
+      5.  Disk        - SKIPPED (no disk/ACL/ownership operations).
       6.  Explorer      - hide protected operating system files; delete
                          C:\$RECYCLE.BIN.
       7.  services.msc  - open the Services console.
@@ -134,23 +132,6 @@ function Show-Verification {
     }
 }
 
-function Get-SafeOwner {
-    param([Parameter(Mandatory)][string]$Path)
-    try { return (Get-Acl -Path $Path -ErrorAction Stop).Owner } catch { return '' }
-}
-
-function Test-EveryoneFullControl {
-    param([Parameter(Mandatory)][string]$Path)
-    try {
-        $acl = Get-Acl -Path $Path -ErrorAction Stop
-        return [bool](@($acl.Access | Where-Object {
-            $_.IdentityReference.Value -match 'Everyone' -and
-            $_.FileSystemRights -match 'FullControl'
-        }).Count -gt 0)
-    }
-    catch { return $false }
-}
-
 function Test-LocalPassword {
     # Confirm the configured password actually works via a real logon attempt.
     param(
@@ -225,29 +206,6 @@ function Set-LocalGpoEventLogDisabled {
     Write-Verbose 'Local GPO Registry.pol updated: Retention="0" (Disabled) for Application/Security/Setup/System.'
 }
 
-function Test-InheritedChildAcls {
-    # Mirrors the GUI checkbox "Replace all child object permission entries
-    # with inheritable permission entries from this object" on D:\.
-    param([Parameter(Mandatory)][string]$Path)
-    try {
-        $rootAcl = Get-Acl -LiteralPath $Path -ErrorAction Stop
-        $rootInheritable = [bool](@($rootAcl.Access | Where-Object {
-            $_.IdentityReference.Value -match 'Everyone' -and
-            $_.FileSystemRights -match 'FullControl' -and
-            ($_.InheritanceFlags -band [System.Security.AccessControl.InheritanceFlags]::ContainerInherit) -and
-            ($_.InheritanceFlags -band [System.Security.AccessControl.InheritanceFlags]::ObjectInherit)
-        }).Count -gt 0)
-        if (-not $rootInheritable) { return $false }
-        foreach ($child in @(Get-ChildItem -LiteralPath $Path -Force -ErrorAction SilentlyContinue)) {
-            $acl = Get-Acl -LiteralPath $child.FullName -ErrorAction SilentlyContinue
-            if ($null -eq $acl) { continue }
-            if (@($acl.Access | Where-Object { -not $_.IsInherited }).Count -gt 0) { return $false }
-        }
-        return $true
-    }
-    catch { return $false }
-}
-
 function Test-PasswordNeverExpires {
     # Works across Windows builds: some expose PasswordNeverExpires, others
     # only expose PasswordExpires (a $null value means "never expires").
@@ -305,7 +263,7 @@ try {
         '2.  Event Log     - disable policy, services, and clear logs'
         '3.  Firewall      - disable all profiles and MpsSvc'
         '4.  Remote Access - enable Remote Desktop + Remote Assistance'
-        '5.  Disk          - Everyone ownership + Full Control on C: (D: only if present); NO partition changes'
+    '5.  Disk          - SKIPPED (no disk/ACL/ownership operations)'
         '6.  Explorer      - hide protected OS files, delete C:\$RECYCLE.BIN'
         '7.  services.msc  - open Services console'
         '8.  Skills        - verify powershell-master (NO installation)'
@@ -505,65 +463,9 @@ try {
     Write-Host ('Remote Access stage done: {0}' -f $(if ($rdpOk) {'OK'} else {'CHECK'})) -ForegroundColor Green
 
     # =======================================================================
-    # 5. Disk + ACL
-    # =======================================================================
-    Write-Section 'Stage 5: Disk - permissions (no partition changes)'
-
-    # Partition creation intentionally removed: no shrink, no new volume.
-
-    # FAST: root-only changes on C:\. Walking every file with /R and /T takes
-    # many minutes; the inheritable (OI)(CI) ACE at the root covers new items.
-    Invoke-Safe -Context 'Everyone ownership + Full Control on C: (root)' -Action {
-        # /D is only valid together with /R - omit it for a root-only takeown.
-        & takeown.exe /F 'C:\' 2>$null | Out-Null
-        & icacls.exe 'C:\' /grant 'Everyone:(OI)(CI)F' /C /Q 2>$null | Out-Null
-        & icacls.exe 'C:\' /grant 'Users:(OI)(CI)M' /C /Q 2>$null | Out-Null
-        & icacls.exe 'C:\' /setowner 'Everyone' /C /Q 2>$null | Out-Null
-        Write-Verbose 'C:\ root owner=Everyone, Everyone Full Control granted (inheritable).'
-    }
-
-    $dataRoot = "${NewPartitionLetter}:\"
-    $dDriveExists = Test-Path -Path $dataRoot
-    if ($dDriveExists) {
-      Invoke-Safe -Context 'Everyone ownership + inheritable permissions on D:' -Action {
-        & takeown.exe /F $dataRoot 2>$null | Out-Null
-        & icacls.exe $dataRoot /reset /T /C /Q 2>$null | Out-Null
-        # Grant on the ROOT only (no /T): children inherit the ACE, which is
-        # what the "replace child permissions with inheritable entries"
-        # checkbox requires. Using /T would add explicit ACEs to children.
-        & icacls.exe $dataRoot /grant 'Everyone:(OI)(CI)F' /C /Q 2>$null | Out-Null
-        # icacls /setowner Everyone /T is rejected on a volume root
-        # ("would create an un-usable ACL"); set the root owner via .NET.
-        try {
-            $acl = Get-Acl -LiteralPath $dataRoot -ErrorAction Stop
-            $acl.SetOwner((New-Object System.Security.Principal.SecurityIdentifier('S-1-1-0')))
-            Set-Acl -LiteralPath $dataRoot -AclObject $acl -ErrorAction Stop
-        }
-        catch {
-            Write-Warning "Could not set D: owner to Everyone: $($_.Exception.Message)"
-        }
-        Write-Verbose "${NewPartitionLetter}: owner=Everyone; child permissions replaced with inheritable entries."
-      }
-    }
-    else {
-      Write-Verbose "Drive ${NewPartitionLetter}: not present; skipping its ACL changes."
-    }
-
-    $cOwnerOk = (Get-SafeOwner -Path 'C:\') -match 'Everyone'
-    $cAclOk = Test-EveryoneFullControl -Path 'C:\'
-    $diskOk = $cOwnerOk -and $cAclOk
-    if ($dDriveExists) {
-      $dOwnerOk = (Get-SafeOwner -Path $dataRoot) -match 'Everyone'
-      $dAclOk = Test-EveryoneFullControl -Path $dataRoot
-      $inheritOk = Test-InheritedChildAcls -Path $dataRoot
-      $diskOk = $diskOk -and $dOwnerOk -and $dAclOk -and $inheritOk
-      Add-Verification -Stage '5b. D: replace child permissions' -Passed $inheritOk -Detail "inheritable Everyone ACE on ${NewPartitionLetter}:\ root and 0 explicit ACEs on all children (checkbox applied)"
-    }
-    else {
-      $dOwnerOk = 'n/a'; $dAclOk = 'n/a'; $inheritOk = 'n/a'
-    }
-    Add-Verification -Stage '5. Disk + ACL' -Passed $diskOk -Detail "C: owner Everyone=$cOwnerOk; C: Everyone FullControl=$cAclOk; ${NewPartitionLetter}: owner=$dOwnerOk; ${NewPartitionLetter}: FullControl=$dAclOk (no partition changes)"
-    Write-Host ('Disk stage done: {0}' -f $(if ($diskOk) {'OK'} else {'CHECK'})) -ForegroundColor Green
+    # 5. Disk - DISABLED: no disk/ACL/ownership operations are performed.
+    Add-Verification -Stage '5. Disk + ACL' -Passed $true -Detail 'SKIPPED by design - no disk operations'
+    Write-Host 'Disk stage: SKIPPED (no disk operations).' -ForegroundColor Green
 
     # =======================================================================
     # 6. Explorer
