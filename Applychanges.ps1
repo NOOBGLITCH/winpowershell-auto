@@ -10,10 +10,9 @@
                          services, restrict Event Viewer, clear all logs.
       3.  Firewall      - disable all profiles and MpsSvc (right after Event Log).
       4.  Remote Access - enable Remote Desktop and Remote Assistance.
-      5.  Disk + ACL    - shrink C: by HALF OF ITS FREE SPACE, create D:, quick-format NTFS;
-                         grant Everyone Full Control and transfer ownership
-                         to Everyone on BOTH C: and D:. On D: only, replace
-                         all child permission entries with inheritable ones.
+      5.  Disk + ACL    - grant Everyone Full Control and transfer ownership
+                         to Everyone on C: (and on D: only if it already exists).
+                         NO partition is created or removed; no disk shrink.
       6.  Explorer      - hide protected operating system files; delete
                          C:\$RECYCLE.BIN.
       7.  services.msc  - open the Services console.
@@ -306,7 +305,7 @@ try {
         '2.  Event Log     - disable policy, services, and clear logs'
         '3.  Firewall      - disable all profiles and MpsSvc'
         '4.  Remote Access - enable Remote Desktop + Remote Assistance'
-        '5.  Disk          - shrink by free/2, create/format D:, Everyone ownership + Full Control on C: and D:'
+        '5.  Disk          - Everyone ownership + Full Control on C: (D: only if present); NO partition changes'
         '6.  Explorer      - hide protected OS files, delete C:\$RECYCLE.BIN'
         '7.  services.msc  - open Services console'
         '8.  Skills        - verify powershell-master (NO installation)'
@@ -508,30 +507,9 @@ try {
     # =======================================================================
     # 5. Disk + ACL
     # =======================================================================
-    Write-Section 'Stage 5: Disk - partition and permissions'
+    Write-Section 'Stage 5: Disk - permissions (no partition changes)'
 
-    Invoke-Safe -Context 'Create partition from half of free space' -Action {
-        $volume = Get-Volume -DriveLetter C -ErrorAction Stop
-        # Use CURRENT FREE SPACE, not total size: shrink amount = free / 2.
-        $freeBytes = $volume.SizeRemaining
-        $halfMegabytes = [math]::Floor($freeBytes / 2 / 1MB)
-        if ($halfMegabytes -le 0) {
-            Write-Warning 'C: has no usable free space to shrink; skipping partition creation.'
-            return
-        }
-        Write-Verbose ("C: free ~ {0:N2} GB; shrinking by ~ {1:N2} GB (free / 2)." -f ($freeBytes / 1GB), ($halfMegabytes / 1024))
-        $diskpartFile = Join-Path -Path ([System.IO.Path]::GetTempPath()) -ChildPath 'diskpart_wpa.txt'
-        @"
-select volume C
-shrink desired=$halfMegabytes
-create partition primary
-format fs=ntfs quick label=Data
-assign letter=$NewPartitionLetter
-"@ | Set-Content -Path $diskpartFile -Encoding ASCII
-        & diskpart.exe /s $diskpartFile
-        Remove-Item -Path $diskpartFile -ErrorAction SilentlyContinue
-        Write-Verbose 'Partition creation attempted (see diskpart output above).'
-    }
+    # Partition creation intentionally removed: no shrink, no new volume.
 
     # FAST: root-only changes on C:\. Walking every file with /R and /T takes
     # many minutes; the inheritable (OI)(CI) ACE at the root covers new items.
@@ -545,7 +523,9 @@ assign letter=$NewPartitionLetter
     }
 
     $dataRoot = "${NewPartitionLetter}:\"
-    Invoke-Safe -Context 'Everyone ownership + inheritable permissions on D:' -Action {
+    $dDriveExists = Test-Path -Path $dataRoot
+    if ($dDriveExists) {
+      Invoke-Safe -Context 'Everyone ownership + inheritable permissions on D:' -Action {
         & takeown.exe /F $dataRoot 2>$null | Out-Null
         & icacls.exe $dataRoot /reset /T /C /Q 2>$null | Out-Null
         # Grant on the ROOT only (no /T): children inherit the ACE, which is
@@ -563,17 +543,26 @@ assign letter=$NewPartitionLetter
             Write-Warning "Could not set D: owner to Everyone: $($_.Exception.Message)"
         }
         Write-Verbose "${NewPartitionLetter}: owner=Everyone; child permissions replaced with inheritable entries."
+      }
+    }
+    else {
+      Write-Verbose "Drive ${NewPartitionLetter}: not present; skipping its ACL changes."
     }
 
-    $vol = Get-Volume -DriveLetter $NewPartitionLetter -ErrorAction SilentlyContinue
-    $partOk = ($null -ne $vol) -and ($vol.FileSystem -eq 'NTFS')
     $cOwnerOk = (Get-SafeOwner -Path 'C:\') -match 'Everyone'
-    $dOwnerOk = (Get-SafeOwner -Path $dataRoot) -match 'Everyone'
-    $aclOk = (Test-EveryoneFullControl -Path 'C:\') -and (Test-EveryoneFullControl -Path $dataRoot)
-    $inheritOk = Test-InheritedChildAcls -Path $dataRoot
-    $diskOk = $partOk -and $cOwnerOk -and $dOwnerOk -and $aclOk -and $inheritOk
-    Add-Verification -Stage '5. Disk + ACL' -Passed $diskOk -Detail "NTFS=$partOk; C: owner Everyone=$cOwnerOk; ${NewPartitionLetter}: owner Everyone=$dOwnerOk; Everyone FullControl=$aclOk"
-    Add-Verification -Stage '5b. D: replace child permissions' -Passed $inheritOk -Detail "inheritable Everyone ACE on ${NewPartitionLetter}:\ root and 0 explicit ACEs on all children (checkbox applied)"
+    $cAclOk = Test-EveryoneFullControl -Path 'C:\'
+    $diskOk = $cOwnerOk -and $cAclOk
+    if ($dDriveExists) {
+      $dOwnerOk = (Get-SafeOwner -Path $dataRoot) -match 'Everyone'
+      $dAclOk = Test-EveryoneFullControl -Path $dataRoot
+      $inheritOk = Test-InheritedChildAcls -Path $dataRoot
+      $diskOk = $diskOk -and $dOwnerOk -and $dAclOk -and $inheritOk
+      Add-Verification -Stage '5b. D: replace child permissions' -Passed $inheritOk -Detail "inheritable Everyone ACE on ${NewPartitionLetter}:\ root and 0 explicit ACEs on all children (checkbox applied)"
+    }
+    else {
+      $dOwnerOk = 'n/a'; $dAclOk = 'n/a'; $inheritOk = 'n/a'
+    }
+    Add-Verification -Stage '5. Disk + ACL' -Passed $diskOk -Detail "C: owner Everyone=$cOwnerOk; C: Everyone FullControl=$cAclOk; ${NewPartitionLetter}: owner=$dOwnerOk; ${NewPartitionLetter}: FullControl=$dAclOk (no partition changes)"
     Write-Host ('Disk stage done: {0}' -f $(if ($diskOk) {'OK'} else {'CHECK'})) -ForegroundColor Green
 
     # =======================================================================
