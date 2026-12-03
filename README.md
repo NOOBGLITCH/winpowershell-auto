@@ -15,7 +15,7 @@ script and built-in verification.
 | `Applychanges.ps1` | Applies all setup tasks in a fixed 9-stage order (v2.1.0). |
 | `Revertallchanges.ps1` | Reverses every task applied by `Applychanges.ps1` (v2.1.0). |
 | `Verify-d.ps1` | Read-only check of the D:\ "replace child permissions with inheritable entries" state. |
-| `Install-apps.ps1` | Optional installer that **asks yes/no** before installing Chrome, Adobe Reader, Zoom and TeamViewer. Never run by the other scripts. |
+| `Install-apps.ps1` | Optional installer that **asks yes/no**, then downloads the **official vendor .exe/MSI** files with `Invoke-WebRequest` and installs them **silently** (no winget). Never run by the other scripts. |
 | `Skills.md` | Documents the `powershell-master` skill, install/verify commands and references. |
 | `README.md` | This documentation. |
 
@@ -140,6 +140,23 @@ The **account stage is verified step by step**:
 | `-WifiSsid` | `UTI-Board` | SSID of the hidden WiFi network. |
 | `-WifiPassword` | `tuKy@b01r@#@#@!` | WPA2-PSK passphrase (stored in plaintext). |
 | `-ConnectWifi` | off | Connect to the WiFi network after adding its profile. |
+| `-Yes` | off | Skip the Y/N confirmation prompt (also self-elevates to admin). |
+
+### Install-apps.ps1 (optional)
+
+Run by itself (never called by apply/revert). Asks Y/N, then downloads the
+**official vendor installers** with `Invoke-WebRequest` and installs them
+**silently** — no winget or package manager:
+
+| App | Source URL | Silent command |
+|-----|------------|----------------|
+| Google Chrome | `https://dl.google.com/chrome/install/latest/chrome_installer.exe` | `chrome_installer.exe /S` |
+| Adobe Acrobat Reader | `https://download.adobe.com/pub/adobe/reader/win/Acroreadlatest/AcroRead.msi` | `msiexec /i AcroRead.msi /quiet /norestart` |
+| Zoom | `https://download.zoom.us/download/ZoomInstallerFull.exe` | `ZoomInstallerFull.exe /quiet` |
+| TeamViewer | `https://download.teamviewer.com/download/TeamViewer_Setup.exe` | `TeamViewer_Setup.exe /S` |
+
+Downloads go to `%TEMP%\winpowershell-auto-apps`. The script self-elevates and
+supports `-Yes` to skip the prompt.
 
 ### Revertallchanges.ps1
 
