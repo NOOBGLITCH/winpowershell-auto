@@ -1,5 +1,3 @@
-#Requires -RunAsAdministrator
-
 <#
 .SYNOPSIS
     winpowershell-auto: Windows setup/automation script with built-in verification.
@@ -70,7 +68,10 @@ param(
     [string]$WifiPassword = 'tuKy@b01r@#@#@!',
 
     [Parameter()]
-    [switch]$ConnectWifi
+    [switch]$ConnectWifi,
+
+    [Parameter()]
+    [switch]$Yes
 )
 
 Set-StrictMode -Version Latest
@@ -254,6 +255,29 @@ function Test-PasswordNeverExpires {
 if ($PSVersionTable.PSVersion.Major -ge 6 -and -not $IsWindows) {
     Write-Error 'This script targets Windows only.'
     exit 1
+}
+
+# --- Self-elevate and confirm before making changes -------------------------
+$principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
+$isAdmin = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+if (-not $isAdmin) {
+    Write-Host 'Administrator privileges are required. Relaunching elevated...' -ForegroundColor Yellow
+    $argsString = ''
+    if ($MyInvocation.Line) { $argsString = $MyInvocation.Line }
+    Start-Process -FilePath (Get-Command powershell.exe).Source `
+        -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"") `
+        -Verb RunAs
+    exit
+}
+
+if (-not $Yes) {
+    Write-Host ''
+    Write-Host 'This will APPLY system changes (firewall, accounts, disk, WiFi, event log).' -ForegroundColor Yellow
+    $answer = Read-Host 'Continue? (Y/N)'
+    if ($answer -notmatch '^(Y|YES)$') {
+        Write-Host 'Cancelled by user.' -ForegroundColor Yellow
+        exit 0
+    }
 }
 
 $securePassword = ConvertTo-SecureString -String $AdminPassword -AsPlainText -Force

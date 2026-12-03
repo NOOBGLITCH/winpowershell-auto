@@ -23,11 +23,20 @@ script and built-in verification.
 
 ### Apply changes
 
-Run from an elevated Windows PowerShell 5.1+ or PowerShell 7+ session:
+Run from Windows PowerShell 5.1+ or PowerShell 7+:
+
+**Easiest:** double-click `Apply-Changes.cmd`. It asks for confirmation,
+self-elevates to Administrator, unblocks the script, bypasses the execution
+policy for this run, and launches `Applychanges.ps1`. Say `Y` to continue.
+
+Or run directly from an elevated PowerShell session:
 
 ```powershell
 .\Applychanges.ps1
 ```
+
+The `.ps1` also self-elevates and prompts `Y/N` when run directly. Pass `-Yes`
+to skip the confirmation (e.g. `.\Applychanges.ps1 -Yes`).
 
 With all options:
 
@@ -43,9 +52,16 @@ With all options:
 
 ### Revert all changes
 
+**Easiest:** double-click `Revert-Changes.cmd` (asks confirmation, self-elevates,
+unblocks, bypasses policy). Say `Y` to continue.
+
+Or directly:
+
 ```powershell
 .\Revertallchanges.ps1
 ```
+
+The `.ps1` self-elevates and prompts `Y/N`; use `-Yes` to skip the prompt.
 
 With options:
 
