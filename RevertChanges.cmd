@@ -1,0 +1,144 @@
+@echo off
+setlocal EnableExtensions EnableDelayedExpansion
+title winpowershell-auto - Revert Changes (CMD Edition)
+mode con: cols=110 lines=45 >nul 2>&1
+
+rem ============================================================================
+rem  winpowershell-auto - REVERT CHANGES  (pure CMD, no PowerShell required)
+rem  Created by NOOBGLITCH (JIDNYESH PATIL)
+rem  https://github.com/NOOBGLITCH
+rem ============================================================================
+
+set "WIFISSID=%~1"
+if "%WIFISSID%"=="" set "WIFISSID=UTI-Board"
+
+cls
+echo.
+echo ===========================================================================
+echo   winpowershell-auto - REVERT CHANGES
+echo   Created by NOOBGLITCH (JIDNYESH PATIL)
+echo   https://github.com/NOOBGLITCH
+echo ===========================================================================
+echo.
+echo This will REVERT all changes: accounts, Explorer, Remote Access, Firewall,
+echo Event Log and WiFi. Administrator is required.
+echo.
+set /p "ANSWER=Continue? (Y/N): "
+if /I not "%ANSWER%"=="Y" if /I not "%ANSWER%"=="YES" (
+  echo Cancelled by user.
+  timeout /t 3 >nul
+  exit /b 0
+)
+
+net session >nul 2>&1
+if %errorlevel% neq 0 (
+  echo Requesting Administrator privileges...
+  set "VBS=%TEMP%\wpa_elevate_r.vbs"
+  > "!VBS!" echo Set UAC = CreateObject("Shell.Application"^)
+  >>"!VBS!" echo UAC.ShellExecute "%~f0", "%WIFISSID%", "", "runas", 1
+  cscript //nologo "!VBS!" >nul 2>&1
+  del /f /q "!VBS!" >nul 2>&1
+  echo If UAC did not appear, right-click this file and choose "Run as administrator".
+  exit /b
+)
+
+echo Running as Administrator. Starting revert stages...
+echo.
+
+rem ---- Stage 1: Restore accounts ---------------------------------------------
+echo === Revert stage 1: Restore local accounts ===
+net localgroup Administrators UFCAdmin /delete >nul 2>&1
+net user UFCAdmin /delete >nul 2>&1
+net user UTIPCAdmin >nul 2>&1
+if not errorlevel 1 (
+  net user UTIPCAdmin Administrator /rename >nul 2>&1
+)
+net user Administrator /active:yes >nul 2>&1
+wmic useraccount where "name='Administrator'" set Disabled=False >nul 2>&1
+wmic useraccount where "name='Administrator'" set PasswordExpires=True >nul 2>&1
+reg delete "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon\SpecialAccounts\UserList" /v UTIPCAdmin /f >nul 2>&1
+reg delete "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon\SpecialAccounts\UserList" /v Administrator /f >nul 2>&1
+echo Local accounts restored.
+echo.
+
+rem ---- Stage 2: Skills (no-op) -----------------------------------------------
+echo === Revert stage 2: Skills - no-op ===
+echo.
+
+rem ---- Stage 3: services.msc (no-op) ----------------------------------------
+echo === Revert stage 3: services.msc - no-op ===
+echo.
+
+rem ---- Stage 4: Explorer ----------------------------------------------------
+echo === Revert stage 4: Restore File Explorer settings ===
+reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" /v Hidden /t REG_DWORD /d 2 /f >nul 2>&1
+reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Advanced" /v Hidden /t REG_DWORD /d 2 /f >nul 2>&1
+reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" /v ShowSuperHidden /t REG_DWORD /d 0 /f >nul 2>&1
+reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Advanced" /v ShowSuperHidden /t REG_DWORD /d 0 /f >nul 2>&1
+echo Explorer settings restored.
+echo.
+
+rem ---- Stage 5: Disk (no-op) -------------------------------------------------
+echo === Revert stage 5: Disk - SKIPPED (no disk/ACL/ownership operations) ===
+echo.
+
+rem ---- Stage 6: Remote Access ------------------------------------------------
+echo === Revert stage 6: Disable Remote Desktop + Assistance ===
+reg add "HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server" /v fDenyTSConnections /t REG_DWORD /d 1 /f >nul 2>&1
+reg add "HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server" /v fAllowToGetHelp /t REG_DWORD /d 0 /f >nul 2>&1
+sc config TermService start= demand >nul 2>&1
+sc config UmRdpService start= demand >nul 2>&1
+netsh advfirewall firewall set rule group="Remote Desktop" new enable=No >nul 2>&1
+netsh advfirewall firewall set rule group="Remote Assistance" new enable=No >nul 2>&1
+echo Remote Access disabled.
+echo.
+
+rem ---- Stage 7: Firewall -----------------------------------------------------
+echo === Revert stage 7: Re-enable Windows Firewall ===
+netsh advfirewall set allprofiles state on >nul 2>&1
+sc config MpsSvc start= auto >nul 2>&1
+reg add "HKLM\SYSTEM\CurrentControlSet\Services\MpsSvc" /v Start /t REG_DWORD /d 2 /f >nul 2>&1
+sc start MpsSvc >nul 2>&1
+echo Windows Firewall re-enabled.
+echo.
+
+rem ---- Stage 8: Event Log ---------------------------------------------------
+echo === Revert stage 8: Restore Event Log services and policy ===
+reg delete "HKLM\SOFTWARE\Policies\Microsoft\MMC\{975797FC-4E2A-11D0-B702-00C04FD8DBF7}" /f >nul 2>&1
+for %%L in (Application Security Setup System) do (
+  reg delete "HKLM\SOFTWARE\Policies\Microsoft\Windows\EventLog\%%L" /v Retention /f >nul 2>&1
+  reg delete "HKLM\SOFTWARE\Policies\Microsoft\Windows\EventLog\%%L" /v MaxSize /f >nul 2>&1
+  wevtutil sl %%L /rt:false >nul 2>&1
+)
+for %%S in (EventLog Wecsvc EventSystem WdiServiceHost WdiSystemHost) do (
+  sc config %%S start= auto >nul 2>&1
+  sc start %%S >nul 2>&1
+)
+echo Event Log services and policy restored.
+echo.
+
+rem ---- Stage 9: WiFi --------------------------------------------------------
+echo === Revert stage 9: Remove WiFi profile ===
+netsh wlan delete profile name="%WIFISSID%" >nul 2>&1
+netsh wlan show profiles | find /i "%WIFISSID%" >nul
+if errorlevel 1 (
+  echo [REVERTED] 9. WiFi profile removed.
+) else (
+  echo [NOT REVERTED] 9. WiFi profile still present.
+)
+echo.
+
+echo === Verification Summary ===
+net user UFCAdmin >nul 2>&1 & if errorlevel 1 (echo [REVERTED] 1a. UFCAdmin removed) else (echo [NOT REVERTED] 1a. UFCAdmin still present)
+net user Administrator >nul 2>&1 & if not errorlevel 1 (echo [REVERTED] 1b. Administrator restored) else (echo [NOT REVERTED] 1b. Administrator missing)
+echo [REVERTED] 5. Disk - no disk operations ^(by design^)
+echo.
+
+echo ===========================================================================
+echo   Created by NOOBGLITCH (JIDNYESH PATIL)
+echo   https://github.com/NOOBGLITCH
+echo ===========================================================================
+echo.
+echo All changes reverted. Press any key to close.
+pause >nul
+endlocal
