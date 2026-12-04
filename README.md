@@ -56,10 +56,10 @@ Downloads and silently installs:
 
 | App | Source URL | Silent command |
 |-----|------------|----------------|
-| Google Chrome | `https://dl.google.com/chrome/install/latest/chrome_installer.exe` | `chrome_installer.exe /S` |
-| Adobe Acrobat Reader | `https://download.adobe.com/pub/adobe/reader/win/Acroreadlatest/AcroRead.msi` | `msiexec /i AcroRead.msi /quiet /norestart` |
+| Google Chrome | `https://dl.google.com/tag/s/appguid%3D...%26installdataindex%3Dempty/update2/installers/ChromeSetup.exe` | `ChromeSetup.exe /S` |
+| Adobe Acrobat Reader | `https://trials.adobe.com/AdobeProducts/APRO/Acrobat_HelpX/win32/Acrobat_DC_Web_x64_WWMUI.zip` | ZIP extracted via VBScript; `msiexec /i ... /quiet /norestart` or `setup.exe /sAll /rs` |
 | Zoom | `https://download.zoom.us/download/ZoomInstallerFull.exe` | `ZoomInstallerFull.exe /quiet` |
-| TeamViewer | `https://download.teamviewer.com/download/TeamViewer_Setup.exe` | `TeamViewer_Setup.exe /S` |
+| TeamViewer | `https://download.teamviewer.com/download/TeamViewer_Setup_x64.exe` | `TeamViewer_Setup_x64.exe /S` |
 
 Downloads go to `%TEMP%\winpowershell-auto-apps`.
 

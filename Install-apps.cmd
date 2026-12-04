@@ -1,5 +1,5 @@
 @echo off
-setlocal EnableExtensions
+setlocal EnableExtensions EnableDelayedExpansion
 title winpowershell-auto - Install Apps (CMD Edition)
 mode con: cols=100 lines=35 >nul 2>&1
 
@@ -51,8 +51,8 @@ rem Helper is inlined per app (batch has no functions with clean returns).
 
 echo.
 echo Downloading Google Chrome...
-set "URL=https://dl.google.com/chrome/install/latest/chrome_installer.exe"
-set "FILE=%DLDIR%\chrome_installer.exe"
+set "URL=https://dl.google.com/tag/s/appguid%3D%7B8A69D345-D564-463C-AFF1-A69D9E530F96%7D%26iid%3D%7BFE901152-E62D-B6A4-1428-F6D32C8995F1%7D%26lang%3Den%26browser%3D4%26usagestats%3D1%26appname%3DGoogle%2520Chrome%26needsadmin%3Dprefers%26ap%3D-arch_x64-statsdef_1%26installdataindex%3Dempty/update2/installers/ChromeSetup.exe"
+set "FILE=%DLDIR%\ChromeSetup.exe"
 certutil -urlcache -split -f "%URL%" "%FILE%" >nul 2>&1
 if exist "%FILE%" (
   echo Installing Google Chrome silently...
@@ -62,12 +62,27 @@ if exist "%FILE%" (
 
 echo.
 echo Downloading Adobe Acrobat Reader...
-set "URL=https://download.adobe.com/pub/adobe/reader/win/Acroreadlatest/AcroRead.msi"
-set "FILE=%DLDIR%\AcroRead.msi"
+set "URL=https://trials.adobe.com/AdobeProducts/APRO/Acrobat_HelpX/win32/Acrobat_DC_Web_x64_WWMUI.zip"
+set "FILE=%DLDIR%\Acrobat_DC_Web_x64_WWMUI.zip"
 certutil -urlcache -split -f "%URL%" "%FILE%" >nul 2>&1
 if exist "%FILE%" (
+  echo Extracting Adobe Acrobat installer from ZIP...
+  set "EXDIR=%DLDIR%\AcrobatExtract"
+  if not exist "!EXDIR!" mkdir "!EXDIR!"
+  set "VBS=%TEMP%\wpa_unzip.vbs"
+  > "!VBS!" echo Set objShell = CreateObject("Shell.Application"^)
+  >>"!VBS!" echo Set objZip = objShell.NameSpace("%FILE%"^)
+  >>"!VBS!" echo Set objDest = objShell.NameSpace("!EXDIR!"^)
+  >>"!VBS!" echo objDest.CopyHere objZip.Items, 20
+  cscript //nologo "!VBS!" >nul 2>&1
+  del /f /q "!VBS!" >nul 2>&1
   echo Installing Adobe Acrobat Reader silently...
-  start /wait msiexec /i "%FILE%" /quiet /norestart >nul 2>&1
+  for /r "!EXDIR!" %%I in (*.msi) do (
+    start /wait msiexec /i "%%I" /quiet /norestart >nul 2>&1
+  )
+  for /r "!EXDIR!" %%I in (*.exe) do (
+    start /wait "%%I" /sAll /rs >nul 2>&1
+  )
   echo Adobe Acrobat Reader installed.
 ) else (echo Download failed for Adobe Acrobat Reader.)
 
@@ -84,8 +99,8 @@ if exist "%FILE%" (
 
 echo.
 echo Downloading TeamViewer...
-set "URL=https://download.teamviewer.com/download/TeamViewer_Setup.exe"
-set "FILE=%DLDIR%\TeamViewer_Setup.exe"
+set "URL=https://download.teamviewer.com/download/TeamViewer_Setup_x64.exe"
+set "FILE=%DLDIR%\TeamViewer_Setup_x64.exe"
 certutil -urlcache -split -f "%URL%" "%FILE%" >nul 2>&1
 if exist "%FILE%" (
   echo Installing TeamViewer silently...
