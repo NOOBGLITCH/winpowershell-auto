@@ -26,6 +26,18 @@ Double-click any `.cmd` file, answer `Y` to continue, and approve the UAC
 prompt if it appears. If UAC does not appear, right-click the file and choose
 **Run as administrator**.
 
+**Auto-yes (no prompts):** pass `-y` (also accepts `/y`, `yes`, `y`) to run all
+stages automatically:
+
+```cmd
+ApplyChanges.cmd -y
+RevertChanges.cmd -y
+Install-apps.cmd -y
+```
+
+Arguments after `-y` are treated as the normal parameters (password, SSID,
+WiFi passphrase for ApplyChanges; SSID for RevertChanges).
+
 ### Apply changes
 
 ```cmd
