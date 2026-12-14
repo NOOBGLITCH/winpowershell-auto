@@ -12,7 +12,6 @@ rem  https://github.com/NOOBGLITCH
 rem ============================================================================
 
 cls
-echo.
 echo ===========================================================================
 echo   Optional app installation (official .exe / silent)
 echo   Created by NOOBGLITCH (JIDNYESH PATIL)
@@ -25,9 +24,10 @@ echo   - Adobe Acrobat Reader
 echo   - Zoom
 echo   - TeamViewer
 echo.
-set /p "ANSWER=Download and silently install all four apps? [Y/N]: "
+echo Each app will ask Yes/No before downloading.
+set /p "ANSWER=Continue to elevation? [Y/N]: "
 if /I not "%ANSWER%"=="Y" if /I not "%ANSWER%"=="YES" (
-  echo No apps will be installed.
+  echo Cancelled.
   timeout /t 3 >nul
   exit /b 0
 )
@@ -50,6 +50,8 @@ if not exist "%DLDIR%" mkdir "%DLDIR%"
 rem Helper is inlined per app (batch has no functions with clean returns).
 
 echo.
+call :ASK "Install Google Chrome"
+if "!SKIPSTAGE!"=="1" goto :SKIPGOOGLE
 echo Downloading Google Chrome...
 set "URL=https://dl.google.com/tag/s/appguid%3D%7B8A69D345-D564-463C-AFF1-A69D9E530F96%7D%26iid%3D%7BFE901152-E62D-B6A4-1428-F6D32C8995F1%7D%26lang%3Den%26browser%3D4%26usagestats%3D1%26appname%3DGoogle%2520Chrome%26needsadmin%3Dprefers%26ap%3D-arch_x64-statsdef_1%26installdataindex%3Dempty/update2/installers/ChromeSetup.exe"
 set "FILE=%DLDIR%\ChromeSetup.exe"
@@ -58,9 +60,12 @@ if exist "%FILE%" (
   echo Installing Google Chrome silently...
   "%FILE%" /S >nul 2>&1
   echo Google Chrome installed.
-) else (echo Download failed for Google Chrome.)
-
+)
+:SKIPGOOGLE
 echo.
+
+call :ASK "Install Adobe Acrobat Reader"
+if "!SKIPSTAGE!"=="1" goto :SKIPADOBE
 echo Downloading Adobe Acrobat Reader...
 set "URL=https://trials.adobe.com/AdobeProducts/APRO/Acrobat_HelpX/win32/Acrobat_DC_Web_x64_WWMUI.zip"
 set "FILE=%DLDIR%\Acrobat_DC_Web_x64_WWMUI.zip"
@@ -84,9 +89,12 @@ if exist "%FILE%" (
     start /wait "%%I" /sAll /rs >nul 2>&1
   )
   echo Adobe Acrobat Reader installed.
-) else (echo Download failed for Adobe Acrobat Reader.)
-
+)
+:SKIPADOBE
 echo.
+
+call :ASK "Install Zoom"
+if "!SKIPSTAGE!"=="1" goto :SKIPZOOM
 echo Downloading Zoom...
 set "URL=https://download.zoom.us/download/ZoomInstallerFull.exe"
 set "FILE=%DLDIR%\ZoomInstallerFull.exe"
@@ -95,9 +103,12 @@ if exist "%FILE%" (
   echo Installing Zoom silently...
   "%FILE%" /quiet >nul 2>&1
   echo Zoom installed.
-) else (echo Download failed for Zoom.)
-
+)
+:SKIPZOOM
 echo.
+
+call :ASK "Install TeamViewer"
+if "!SKIPSTAGE!"=="1" goto :SKIPTEAMVIEWER
 echo Downloading TeamViewer...
 set "URL=https://download.teamviewer.com/download/TeamViewer_Setup_x64.exe"
 set "FILE=%DLDIR%\TeamViewer_Setup_x64.exe"
@@ -106,9 +117,10 @@ if exist "%FILE%" (
   echo Installing TeamViewer silently...
   "%FILE%" /S >nul 2>&1
   echo TeamViewer installed.
-) else (echo Download failed for TeamViewer.)
-
+)
+:SKIPTEAMVIEWER
 echo.
+
 echo ===========================================================================
 echo   Created by NOOBGLITCH (JIDNYESH PATIL)
 echo   https://github.com/NOOBGLITCH
@@ -117,3 +129,17 @@ echo.
 echo App installation finished. Press any key to close.
 pause >nul
 endlocal
+exit /b 0
+
+:ASK
+set "SKIPSTAGE=0"
+echo.
+echo ---------------------------------------------------------------------------
+echo %~1
+echo ---------------------------------------------------------------------------
+set /p "STAGEANS=Run this step? (Y/N): "
+if /I not "%STAGEANS%"=="Y" if /I not "%STAGEANS%"=="YES" (
+  echo Skipped.
+  set "SKIPSTAGE=1"
+)
+exit /b 0
