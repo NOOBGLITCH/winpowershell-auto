@@ -43,7 +43,7 @@ if %errorlevel% neq 0 (
   echo Requesting Administrator privileges...
   set "VBS=%TEMP%\wpa_elevate_i.vbs"
   > "%VBS%" echo Set UAC = CreateObject("Shell.Application"^)
-  >>"%VBS%" echo UAC.ShellExecute "%~f0", "", "", "runas", 1
+  if "%AUTOYES%"=="1" (>>"%VBS%" echo UAC.ShellExecute "%~f0", "-y", "", "runas", 1) else (>>"%VBS%" echo UAC.ShellExecute "%~f0", "", "", "runas", 1)
   cscript //nologo "%VBS%" >nul 2>&1
   del /f /q "%VBS%" >nul 2>&1
   echo If UAC did not appear, right-click this file and choose "Run as administrator".
