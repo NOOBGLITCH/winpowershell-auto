@@ -143,6 +143,14 @@ if errorlevel 1 (echo [REVERTED] 9. WiFi profile removed.) else (echo [NOT REVER
 :R9DONE
 echo.
 
+rem ---- Stage 10: Windows 11 classic right-click menu (revert) ---------------
+call :ASK "Revert stage 10: Windows 11 classic right-click menu (restore default)"
+if "!SKIPSTAGE!"=="1" goto :R10DONE
+reg delete "HKCU\Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}" /f >nul 2>&1
+echo Windows 11 right-click menu restored to default.
+:R10DONE
+echo.
+
 echo === Verification Summary ===
 net user UFCAdmin >nul 2>&1
 if errorlevel 1 (echo [REVERTED] 1a. UFCAdmin removed) else (echo [NOT REVERTED] 1a. UFCAdmin still present)

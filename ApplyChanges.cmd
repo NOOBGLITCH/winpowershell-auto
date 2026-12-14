@@ -221,6 +221,14 @@ echo Accounts configured.
 :S9DONE
 echo.
 
+rem ---- Stage 10: Windows 11 classic right-click menu ------------------------
+call :ASK "Stage 10: Windows 11 classic right-click menu (enable old full menu)"
+if "!SKIPSTAGE!"=="1" goto :S10DONE
+reg add "HKCU\Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\InprocServer32" /ve /t REG_SZ /d "" /f >nul 2>&1
+echo Windows 11 classic right-click menu enabled ^(restart Explorer or sign out to apply^).
+:S10DONE
+echo.
+
 rem ---- Verification ---------------------------------------------------------
 echo === Verification Summary ===
 net user UFCAdmin >nul 2>&1

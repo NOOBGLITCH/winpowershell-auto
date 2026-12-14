@@ -15,7 +15,7 @@ self-elevate to Administrator.
 |------|---------|
 | `ApplyChanges.cmd` | Applies all setup tasks (9 stages), asks Y/N, self-elevates, prints verification summary. |
 | `RevertChanges.cmd` | Reverses all applied tasks, asks Y/N, self-elevates. |
-| `Install-apps.cmd` | Optional: downloads official vendor `.exe`/`.msi` with `certutil` and installs silently (no winget). Asks Y/N. |
+| `Install-apps.cmd` | Optional: installs ONLY Google Chrome and 7-Zip (official `.exe`, `certutil` download, silent, per-app Y/N). |
 | `Verify-d.cmd` | Read-only checker for D:\ inheritance state. |
 | `Skills.md` | Documents the `powershell-master` skill (kept for reference; skill check is in `ApplyChanges.cmd`). |
 | `README.md` | This documentation. |
@@ -52,14 +52,12 @@ Optional: `RevertChanges.cmd UTI-Board`
 Install-apps.cmd
 ```
 
-Downloads and silently installs:
+Installs **only** these two apps (each asks Y/N):
 
 | App | Source URL | Silent command |
 |-----|------------|----------------|
 | Google Chrome | `https://dl.google.com/tag/s/appguid%3D...%26installdataindex%3Dempty/update2/installers/ChromeSetup.exe` | `ChromeSetup.exe /S` |
-| Adobe Acrobat Reader | `https://trials.adobe.com/AdobeProducts/APRO/Acrobat_HelpX/win32/Acrobat_DC_Web_x64_WWMUI.zip` | ZIP extracted via VBScript; `msiexec /i ... /quiet /norestart` or `setup.exe /sAll /rs` |
-| Zoom | `https://download.zoom.us/download/ZoomInstallerFull.exe` | `ZoomInstallerFull.exe /quiet` |
-| TeamViewer | `https://download.teamviewer.com/download/TeamViewer_Setup_x64.exe` | `TeamViewer_Setup_x64.exe /S` |
+| 7-Zip | `https://www.7-zip.org/a/7z2409-x64.exe` | `7z2409-x64.exe /S` |
 
 Downloads go to `%TEMP%\winpowershell-auto-apps`.
 
@@ -82,6 +80,7 @@ Verify-d.cmd
 | 7 | services.msc | Open the Services console. |
 | 8 | Skills | Verify only that `powershell-master/SKILL.md` exists — no installation. |
 | 9 | Users | Create/update `UFCAdmin`, add to Administrators; rename built-in Administrator (RID 500) to `UTIPCAdmin`; set password `Pass@!23`, never expires; both enabled and visible. |
+| 10 | Classic menu | Enable the Windows 11 classic (full) right-click menu via `HKCU\Software\Classes\CLSID\{86ca1aa0-...}\InprocServer32`. Restart Explorer or sign out to apply. |
 
 Note: gpedit.msc reads `Registry.pol`, not only the live registry. The live
 policy values are set here; gpedit may still show "Not Configured" until a
@@ -98,6 +97,7 @@ policy refresh.
 7. Firewall — re-enable all profiles and `MpsSvc`.
 8. Event Log — remove restrictions/policy; restore services to Automatic and start them.
 9. WiFi — remove the hidden profile.
+10. Classic menu — remove the Windows 11 classic-menu registry key (restore default).
 
 ## Notes
 
