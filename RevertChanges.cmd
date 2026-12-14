@@ -10,7 +10,13 @@ rem  Created by NOOBGLITCH (JIDNYESH PATIL)
 rem  https://github.com/NOOBGLITCH
 rem ============================================================================
 
+set "AUTOYES=0"
+if /I "%~1"=="-y" set "AUTOYES=1"
+if /I "%~1"=="/y" set "AUTOYES=1"
+if /I "%~1"=="yes" set "AUTOYES=1"
+if /I "%~1"=="y" set "AUTOYES=1"
 set "WIFISSID=%~1"
+if "%AUTOYES%"=="1" set "WIFISSID=%~2"
 if "%WIFISSID%"=="" set "WIFISSID=UTI-Board"
 
 cls
@@ -23,11 +29,15 @@ echo ===========================================================================
 echo.
 echo Each stage will ask Yes/No. Administrator is required.
 echo.
-set /p "ANSWER=Continue to elevation? (Y/N): "
-if /I not "%ANSWER%"=="Y" if /I not "%ANSWER%"=="YES" (
-  echo Cancelled by user.
-  timeout /t 3 >nul
-  exit /b 0
+if "%AUTOYES%"=="1" (
+  echo Auto-yes: running all revert stages without prompts.
+) else (
+  set /p "ANSWER=Continue to elevation? (Y/N): "
+  if /I not "%ANSWER%"=="Y" if /I not "%ANSWER%"=="YES" (
+    echo Cancelled by user.
+    timeout /t 3 >nul
+    exit /b 0
+  )
 )
 
 net session >nul 2>&1
@@ -35,7 +45,7 @@ if %errorlevel% neq 0 (
   echo Requesting Administrator privileges...
   set "VBS=%TEMP%\wpa_elevate_r.vbs"
   > "!VBS!" echo Set UAC = CreateObject("Shell.Application"^)
-  >>"!VBS!" echo UAC.ShellExecute "%~f0", "%WIFISSID%", "", "runas", 1
+  if "%AUTOYES%"=="1" (>>"!VBS!" echo UAC.ShellExecute "%~f0", "-y %WIFISSID%", "", "runas", 1) else (>>"!VBS!" echo UAC.ShellExecute "%~f0", "%WIFISSID%", "", "runas", 1)
   cscript //nologo "!VBS!" >nul 2>&1
   del /f /q "!VBS!" >nul 2>&1
   echo If UAC did not appear, right-click this file and choose "Run as administrator".
@@ -174,7 +184,11 @@ echo.
 echo ---------------------------------------------------------------------------
 echo %~1
 echo ---------------------------------------------------------------------------
-set /p "STAGEANS=Run this stage? (Y/N): "
+if "%AUTOYES%"=="1" (
+  set "STAGEANS=Y"
+) else (
+  set /p "STAGEANS=Run this stage? (Y/N): "
+)
 if /I not "%STAGEANS%"=="Y" if /I not "%STAGEANS%"=="YES" (
   echo Skipped.
   set "SKIPSTAGE=1"

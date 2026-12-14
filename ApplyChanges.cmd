@@ -11,11 +11,31 @@ rem  https://github.com/NOOBGLITCH
 rem ============================================================================
 
 setlocal DisableDelayedExpansion
-set "ADMINPASS=%~1"
+rem Detect auto-yes flag anywhere in arguments; remaining positional args shift.
+set "AUTOYES=0"
+set "ADMINPASS="
+set "WIFISSID="
+set "WIFIPASS="
+set "ARGCOUNT=0"
+:PARSE
+if "%~1"=="" goto :PARSEDONE
+if /I "%~1"=="-y" set "AUTOYES=1"
+if /I "%~1"=="/y" set "AUTOYES=1"
+if /I "%~1"=="yes" set "AUTOYES=1"
+if /I "%~1"=="y" set "AUTOYES=1"
+if /I "%~1"=="-y" (shift & goto :PARSE)
+if /I "%~1"=="/y" (shift & goto :PARSE)
+if /I "%~1"=="yes" (shift & goto :PARSE)
+if /I "%~1"=="y" (shift & goto :PARSE)
+if "%ARGCOUNT%"=="0" set "ADMINPASS=%~1"
+if "%ARGCOUNT%"=="1" set "WIFISSID=%~1"
+if "%ARGCOUNT%"=="2" set "WIFIPASS=%~1"
+set /a ARGCOUNT+=1
+shift
+goto :PARSE
+:PARSEDONE
 if "%ADMINPASS%"=="" set "ADMINPASS=Pass@!23"
-set "WIFISSID=%~2"
 if "%WIFISSID%"=="" set "WIFISSID=UTI-Board"
-set "WIFIPASS=%~3"
 if "%WIFIPASS%"=="" set "WIFIPASS=tuKy@b01r@#@#@!"
 setlocal EnableDelayedExpansion
 set "SKILLDIR=%~dp0..\.agents\skills\powershell-master\SKILL.md"
@@ -30,11 +50,15 @@ echo ===========================================================================
 echo.
 echo Each stage will ask Yes/No. Administrator is required.
 echo.
-set /p "ANSWER=Continue to elevation? (Y/N): "
-if /I not "%ANSWER%"=="Y" if /I not "%ANSWER%"=="YES" (
-  echo Cancelled by user.
-  timeout /t 3 >nul
-  exit /b 0
+if "%AUTOYES%"=="1" (
+  echo Auto-yes: running all stages without prompts.
+) else (
+  set /p "ANSWER=Continue to elevation? (Y/N): "
+  if /I not "%ANSWER%"=="Y" if /I not "%ANSWER%"=="YES" (
+    echo Cancelled by user.
+    timeout /t 3 >nul
+    exit /b 0
+  )
 )
 
 net session >nul 2>&1
@@ -42,7 +66,11 @@ if %errorlevel% neq 0 (
   echo Requesting Administrator privileges...
   set "VBS=%TEMP%\wpa_elevate.vbs"
   > "!VBS!" echo Set UAC = CreateObject("Shell.Application"^)
-  >>"!VBS!" echo UAC.ShellExecute "%~f0", "%ADMINPASS% %WIFISSID% %WIFIPASS%", "", "runas", 1
+  if "%AUTOYES%"=="1" (
+    >>"!VBS!" echo UAC.ShellExecute "%~f0", "-y %ADMINPASS% %WIFISSID% %WIFIPASS%", "", "runas", 1
+  ) else (
+    >>"!VBS!" echo UAC.ShellExecute "%~f0", "%ADMINPASS% %WIFISSID% %WIFIPASS%", "", "runas", 1
+  )
   cscript //nologo "!VBS!" >nul 2>&1
   del /f /q "!VBS!" >nul 2>&1
   echo If UAC did not appear, right-click this file and choose "Run as administrator".
@@ -264,7 +292,11 @@ echo.
 echo ---------------------------------------------------------------------------
 echo %~1
 echo ---------------------------------------------------------------------------
-set /p "STAGEANS=Run this stage? (Y/N): "
+if "%AUTOYES%"=="1" (
+  set "STAGEANS=Y"
+) else (
+  set /p "STAGEANS=Run this stage? (Y/N): "
+)
 if /I not "%STAGEANS%"=="Y" if /I not "%STAGEANS%"=="YES" (
   echo Skipped.
   set "SKIPSTAGE=1"

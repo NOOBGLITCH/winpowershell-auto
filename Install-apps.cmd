@@ -1,5 +1,5 @@
 @echo off
-setlocal EnableExtensions
+setlocal EnableExtensions EnableDelayedExpansion
 title winpowershell-auto - Install Apps (CMD Edition)
 mode con: cols=100 lines=35 >nul 2>&1
 
@@ -22,11 +22,20 @@ echo   https://github.com/NOOBGLITCH
 echo ===========================================================================
 echo.
 echo Each app will ask Yes/No before downloading.
-set /p "ANSWER=Continue to elevation? [Y/N]: "
-if /I not "%ANSWER%"=="Y" if /I not "%ANSWER%"=="YES" (
-  echo Cancelled.
-  timeout /t 3 >nul
-  exit /b 0
+set "AUTOYES=0"
+if /I "%~1"=="-y" set "AUTOYES=1"
+if /I "%~1"=="/y" set "AUTOYES=1"
+if /I "%~1"=="yes" set "AUTOYES=1"
+if /I "%~1"=="y" set "AUTOYES=1"
+if "%AUTOYES%"=="1" (
+  echo Auto-yes: installing all apps.
+) else (
+  set /p "ANSWER=Continue to elevation? [Y/N]: "
+  if /I not "%ANSWER%"=="Y" if /I not "%ANSWER%"=="YES" (
+    echo Cancelled.
+    timeout /t 3 >nul
+    exit /b 0
+  )
 )
 
 net session >nul 2>&1
@@ -91,7 +100,11 @@ echo.
 echo ---------------------------------------------------------------------------
 echo %~1
 echo ---------------------------------------------------------------------------
-set /p "STAGEANS=Run this step? (Y/N): "
+if "%AUTOYES%"=="1" (
+  set "STAGEANS=Y"
+) else (
+  set /p "STAGEANS=Run this step? (Y/N): "
+)
 if /I not "%STAGEANS%"=="Y" if /I not "%STAGEANS%"=="YES" (
   echo Skipped.
   set "SKIPSTAGE=1"
