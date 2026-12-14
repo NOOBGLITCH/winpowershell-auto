@@ -87,7 +87,7 @@ Verify-d.cmd
 | 2 | Event Log | Restrict Event Viewer MMC snap-in; set Event Log "Retention" policy for Application/Security/Setup/System; disable EventLog/Wecsvc/EventSystem/Wdi* services; clear all logs with `wevtutil`. |
 | 3 | Firewall | `netsh advfirewall set allprofiles state off`; disable `MpsSvc` via `sc.exe` and registry `Start=4`. |
 | 4 | Remote Access | Enable RDP (`fDenyTSConnections=0`) and Remote Assistance (`fAllowToGetHelp=1`); set services Automatic and open firewall rule groups. |
-| 5 | Disk | **SKIPPED** — no disk, ACL, or ownership operations are performed. |
+| 5 | Disk | Ask size in GB (default = half of C: free space); C: owner=Everyone + Full Control; shrink C: by that size; create/format NTFS `D:` labelled `Data`; D: owner=Everyone + Full Control and `icacls D:\ /reset /T` (tick "Replace all child object permission entries with inheritable entries"). Under `-y`, default size is used. |
 | 6 | Explorer | Hide protected OS files (`ShowSuperHidden=0`); delete `%SystemDrive%\$RECYCLE.BIN`. |
 | 7 | services.msc | Open the Services console. |
 | 8 | Skills | Verify only that `powershell-master/SKILL.md` exists — no installation. |
@@ -104,7 +104,7 @@ policy refresh.
 2. Skills — no-op.
 3. services.msc — no-op.
 4. Explorer — restore `Hidden=2`, `ShowSuperHidden=0`.
-5. Disk — **SKIPPED** (no disk operations by design).
+5. Disk — remove Everyone grants and reset ownership on C:\ and D:\; the D: partition is left intact.
 6. Remote Access — disable RDP and Remote Assistance.
 7. Firewall — re-enable all profiles and `MpsSvc`.
 8. Event Log — remove restrictions/policy; restore services to Automatic and start them.
