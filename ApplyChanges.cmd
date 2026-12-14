@@ -168,10 +168,60 @@ echo Remote Access enabled.
 :S4DONE
 echo.
 
-rem ---- Stage 5: Disk (no-op) ------------------------------------------------
-call :ASK "Stage 5: Disk - SKIPPED (no disk/ACL/ownership operations)"
+rem ---- Stage 5: Disk - permissions + partition --------------------------------
+call :ASK "Stage 5: Disk - Everyone full control on C:, create D: with requested size"
 if "!SKIPSTAGE!"=="1" goto :S5DONE
-echo Disk stage skipped by design - nothing done.
+
+rem Compute default size = half of C: free space (GB)
+set "FREEBYTES="
+for /f "tokens=2 delims==" %%F in ('wmic logicaldisk where "DeviceID='C:'" get FreeSpace /value 2^>nul ^| find "FreeSpace="') do set "FREEBYTES=%%F"
+set "DEFAULTGB=1"
+if defined FREEBYTES (
+  rem Convert bytes to whole GB by string trimming (avoids 32-bit overflow)
+  set "FB=!FREEBYTES!"
+  set "GB=!FB:~0,-9!"
+  if "!GB!"=="" set "GB=1"
+  set /a "HALFGB=!GB!/2"
+  if !HALFGB! GTR 0 set "DEFAULTGB=!HALFGB!"
+)
+echo Default partition size: !DEFAULTGB! GB ^(half of C: free space^)
+if "%AUTOYES%"=="1" (
+  set "PARTSIZE=!DEFAULTGB!"
+) else (
+  set /p "PARTSIZE=Enter new D: partition size in GB (default !DEFAULTGB!): "
+)
+if "!PARTSIZE!"=="" set "PARTSIZE=!DEFAULTGB!"
+
+rem --- C: ownership + Everyone Full Control (root, inherit to children) ---
+echo Setting C: owner to Everyone and granting Full Control...
+takeown /F "C:\" >nul 2>&1
+icacls "C:\" /setowner Everyone /C /Q >nul 2>&1
+icacls "C:\" /grant "Everyone:(OI)(CI)F" /C /Q >nul 2>&1
+
+rem --- Shrink C: and create/format D: ---
+echo Shrinking C: by !PARTSIZE! GB and creating D: ...
+set "DP=%TEMP%\diskpart_wpa.txt"
+set /a "SIZE_MB=!PARTSIZE!*1024"
+> "!DP!" echo select volume C
+>>"!DP!" echo shrink desired=!SIZE_MB!
+>>"!DP!" echo create partition primary
+>>"!DP!" echo format fs=ntfs quick label=Data
+>>"!DP!" echo assign letter=D
+diskpart /s "!DP!" >nul 2>&1
+del /f /q "!DP!" >nul 2>&1
+
+rem --- D: ownership + Everyone Full Control + replace child permissions ---
+if exist "D:\" (
+  echo Setting D: owner to Everyone and replacing child permissions with inheritable ones...
+  takeown /F "D:\" >nul 2>&1
+  icacls "D:\" /setowner Everyone /C /Q >nul 2>&1
+  icacls "D:\" /reset /T /C /Q >nul 2>&1
+  icacls "D:\" /grant "Everyone:(OI)(CI)F" /C /Q >nul 2>&1
+  echo D: permissions applied.
+) else (
+  echo D: was not created ^(diskpart may have failed^).
+)
+echo Disk stage done.
 :S5DONE
 echo.
 

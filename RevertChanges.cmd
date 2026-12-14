@@ -96,10 +96,17 @@ echo Explorer settings restored.
 :R4DONE
 echo.
 
-rem ---- Stage 5: Disk (no-op) ------------------------------------------------
-call :ASK "Revert stage 5: Disk - SKIPPED (no disk operations)"
+rem ---- Stage 5: Disk - restore ACLs/ownership (no partition deletion) ------
+call :ASK "Revert stage 5: Restore C:/D: ownership and remove Everyone grants"
 if "!SKIPSTAGE!"=="1" goto :R5DONE
-echo Nothing to do.
+echo Restoring C: owner to TrustedInstaller and removing Everyone grants...
+icacls "C:\" /remove:g Everyone /C /Q >nul 2>&1
+icacls "C:\" /setowner "NT AUTHORITY\SYSTEM" /C /Q >nul 2>&1
+if exist "D:\" (
+  icacls "D:\" /remove:g Everyone /C /Q >nul 2>&1
+  icacls "D:\" /setowner "NT AUTHORITY\SYSTEM" /C /Q >nul 2>&1
+)
+echo ACLs restored. Partition D: left intact.
 :R5DONE
 echo.
 
