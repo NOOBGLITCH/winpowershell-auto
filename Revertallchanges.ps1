@@ -13,8 +13,8 @@
       4. Explorer      - hide hidden items and protected OS files
                          (Hidden=2, ShowSuperHidden=0) and recreate
                          C:\$RECYCLE.BIN.
-      5. Disk + ACL    - remove Everyone grants on C: and D:, restore C: owner
-                         to TrustedInstaller, then delete the D: partition.
+      5. Disk + ACL    - remove Everyone grants on C:, restore C: owner to
+                         TrustedInstaller. No partition is deleted or resized.
       6. Remote Access - disable Remote Desktop and Remote Assistance.
       7. Firewall      - re-enable all profiles and MpsSvc.
       8. Event Log     - re-enable services, remove MMC restriction and policy,
@@ -332,7 +332,7 @@ try {
     # =======================================================================
     # 5. Disk + ACL
     # =======================================================================
-    Write-Section 'Revert stage 5: Restore permissions and remove data partition'
+    Write-Section 'Revert stage 5: Restore C: permissions (no partition changes)'
 
     # FAST: root-only ACL cleanup. Walking all of C:\ with icacls /T can take
     # many minutes; the root is enough to undo the ownership/ACE change here.
@@ -346,56 +346,11 @@ try {
         Write-Verbose 'C:\ root ACLs restored (non-recursive, fast).'
     }
 
-    $dataRoot = "${NewPartitionLetter}:\"
-    # D:\ ACL cleanup is intentionally skipped - the whole partition is
-    # deleted below, so walking it with icacls /T would just waste time.
-
-    Invoke-Safe -Context 'Remove partition' -Action {
-        $driveLetter = $NewPartitionLetter.ToUpperInvariant()
-        $partition = Get-Partition -DriveLetter $driveLetter -ErrorAction SilentlyContinue
-        if ($partition) {
-            $diskNumber = $partition.DiskNumber
-            $partitionNumber = $partition.PartitionNumber
-            Write-Verbose "Removing partition: disk $diskNumber partition $partitionNumber (drive ${driveLetter}:)."
-            $diskpartFile = Join-Path -Path ([System.IO.Path]::GetTempPath()) -ChildPath 'diskpart_revert_wpa.txt'
-            @"
-select disk $diskNumber
-select partition $partitionNumber
-delete partition override
-"@ | Set-Content -Path $diskpartFile -Encoding ASCII
-            & diskpart.exe /s $diskpartFile
-            Remove-Item -Path $diskpartFile -ErrorAction SilentlyContinue
-            Write-Verbose 'Partition deleted.'
-        }
-        else {
-            Write-Verbose "No partition found with drive letter ${driveLetter}:"
-        }
-    }
-
-    # Give the freed unallocated space back to the primary C: partition.
-    Invoke-Safe -Context 'Extend C: into unallocated space' -Action {
-        $partition = Get-Partition -DriveLetter C -ErrorAction Stop
-        $maxSize = (Get-PartitionSupportedSize -DriveLetter C -ErrorAction Stop).SizeMax
-        $currentSize = $partition.Size
-        if ($maxSize -gt $currentSize) {
-            Resize-Partition -DriveLetter C -Size $maxSize -ErrorAction Stop
-            Write-Verbose ("C: extended from {0:N2} GB to {1:N2} GB." -f ($currentSize / 1GB), ($maxSize / 1GB))
-        }
-        else {
-            Write-Verbose 'No adjacent unallocated space available for C: to extend into.'
-        }
-    }
-
     $cOwner = Get-SafeOwner -Path 'C:\'
     $ownerOk = $cOwner -match 'TrustedInstaller|S-1-5-80|SYSTEM'
     $grantOk = -not (Test-EveryoneGrant -Path 'C:\')
-    $vol = Get-Volume -DriveLetter $NewPartitionLetter -ErrorAction SilentlyContinue
-    $partGone = $null -eq $vol
-    $cPart = Get-Partition -DriveLetter C -ErrorAction SilentlyContinue
-    $cMax = if ($null -ne $cPart) { (Get-PartitionSupportedSize -DriveLetter C -ErrorAction SilentlyContinue).SizeMax } else { 0 }
-    $extendOk = ($null -ne $cPart) -and ($cMax -le $cPart.Size + 1MB)
-    $diskOk = $ownerOk -and $grantOk -and $partGone -and $extendOk
-    Add-Verification -Stage '5. Disk + ACL' -Passed $diskOk -Detail "C: owner=$cOwner; Everyone removed=$grantOk; ${NewPartitionLetter}: removed=$partGone; C: extended=$extendOk ($([math]::Round($cPart.Size/1GB,2)) GB)"
+    $diskOk = $ownerOk -and $grantOk
+    Add-Verification -Stage '5. Disk + ACL' -Passed $diskOk -Detail "C: owner=$cOwner; Everyone removed=$grantOk (C: primary disk only; no partition changes)"
     Write-Host ('Disk revert done: {0}' -f $(if ($diskOk) {'OK'} else {'CHECK'})) -ForegroundColor Green
 
     # =======================================================================

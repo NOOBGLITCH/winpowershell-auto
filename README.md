@@ -80,7 +80,7 @@ Printed at startup by `Applychanges.ps1`. Each stage is wrapped in
 | 2 | Event Log | Restrict Event Viewer MMC snap-in; set "Control Event Log behavior when the log file reaches its maximum size" to **Disabled** for Application/Security/Setup/System (`Retention` REG_SZ = `"0"` per `EventLog.admx`), both in the live registry **and in `C:\Windows\System32\GroupPolicy\Machine\Registry.pol`** — gpedit.msc reads the `.pol` file, so a registry-only write still shows "Not Configured"; stop + disable EventLog/Wecsvc/EventSystem/Wdi* services; clear all logs. |
 | 3 | Firewall | Disable Domain/Public/Private profiles and `MpsSvc` (service, `sc.exe`, plus registry `Start=4` fallback for protected-service builds) — deliberately placed directly after Event Log. |
 | 4 | Remote Access | Enable Remote Desktop (`fDenyTSConnections=0`, `TermService`/`UmRdpService` Automatic + started, RDP rule group) and Remote Assistance (`fAllowToGetHelp=1`, its rule group). |
-| 5 | Disk + ACL | Shrink C: by **half of its current free space** (`SizeRemaining / 2`); create and quick-format NTFS `D:` labelled `Data`; transfer ownership to **Everyone on both C: and D:** and grant Everyone Full Control; on `D:` only, replace all child permission entries with inheritable ones (`icacls /reset /T`). |
+| 5 | Disk + ACL | Transfer ownership of the **C: primary disk** only to **Everyone** and grant Everyone Full Control. **No disk shrink and no partition is created.** |
 | 6 | Explorer | Enable "Hide protected operating system files" (`ShowSuperHidden=0`); delete `C:\$RECYCLE.BIN`. |
 | 7 | services.msc | Open the Services console. |
 | 8 | Skills | **Verify only** that `powershell-master` is present. **No installation is ever attempted** — no `npx`, no `-InstallSkills` parameter. |
@@ -99,7 +99,7 @@ the verifier then reports that stage as `NOT APPLIED`.
 | 2 | Skills | No-op — skill is intentionally left installed; verified. |
 | 3 | services.msc | No-op; verified. |
 | 4 | Explorer | Hide hidden items and protected OS files (`Hidden=2`, `ShowSuperHidden=0`); recreate `C:\$RECYCLE.BIN` (contents cannot be recovered). |
-| 5 | Disk/ACL | Remove Everyone/Users grants on `C:\` (root only, fast); restore `C:\` owner to TrustedInstaller (SID `S-1-5-80-...`, fallback SYSTEM); delete the data partition, then **extend `C:` into the freed unallocated space** (`Resize-Partition` to the supported maximum) so no space is left unallocated. |
+| 5 | Disk/ACL | Remove Everyone/Users grants on `C:\` (root only); restore `C:\` owner to TrustedInstaller (fallback SYSTEM). **No partition is deleted or resized.** |
 | 6 | Remote Access | Disable Remote Desktop (`fDenyTSConnections=1`) and Remote Assistance (`fAllowToGetHelp=0`); disable both rule groups; restore service startup to Manual (services are left running to avoid dropping an active RDP session). |
 | 7 | Firewall | Re-enable all profiles and `MpsSvc` (Automatic + Running). |
 | 8 | Event Log | Re-enable services (Automatic + Running); remove MMC restriction and policy values (live registry **and** `Registry.pol`, returning gpedit to "Not Configured"); restore retention defaults. |
